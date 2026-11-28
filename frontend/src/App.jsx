@@ -18,6 +18,7 @@ import { store } from './store';
 import { getCurrentUser, selectIsAuthenticated, clearAuth } from './store/authSlice';
 import { resetChat } from './store/chatSlice';
 import { authService } from './services/authService';
+import { API_BASE_URL } from './constants/api';
 import { lightTheme, darkTheme } from './themes';
 import { useTheme } from './hooks/useTheme';
 import { useAuth } from './hooks/useAuth';
