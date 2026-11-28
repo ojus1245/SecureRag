@@ -143,8 +143,18 @@ const AppContent = () => {
 
   const theme = isDarkMode ? darkTheme : lightTheme;
 
-  // FIXED: Use import.meta.env instead of process.env
-  const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:5000/ws';
+  // Dynamically resolve WebSocket URL based on API_BASE_URL or window location
+  const getWsUrl = () => {
+    if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
+    const apiUrl = import.meta.env.VITE_API_URL;
+    if (apiUrl) {
+      const cleanHost = apiUrl.replace(/^https?:\/\//, '');
+      const protocol = apiUrl.startsWith('http://') ? 'ws:' : 'wss:';
+      return `${protocol}//${cleanHost}/ws`;
+    }
+    return 'ws://localhost:5000/ws';
+  };
+  const wsUrl = getWsUrl();
   const { connectionStatus, sendMessage } = useWebSocket(wsUrl);
 
   // Check authentication on mount

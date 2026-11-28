@@ -1,5 +1,10 @@
 // Get API URL from environment or default to backend server
-export const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+// Automatically prepend https:// if Render provides a host without protocol
+let resolvedApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+if (resolvedApiUrl && !resolvedApiUrl.startsWith('http://') && !resolvedApiUrl.startsWith('https://')) {
+  resolvedApiUrl = `https://${resolvedApiUrl}`;
+}
+export const API_BASE_URL = resolvedApiUrl;
 
 export const API_ENDPOINTS = {
   // Auth

@@ -72,7 +72,15 @@ class AuthService {
         password
       });
 
-      const { token, refreshToken, user } = response.data.data;
+      // Defensive unpacking for various backend response wrappers
+      const payload = response.data?.data || response.data || {};
+      const token = payload.token || response.data?.token;
+      const refreshToken = payload.refreshToken || response.data?.refreshToken;
+      const user = payload.user || response.data?.user || payload;
+
+      if (!token) {
+        throw new Error(response.data?.message || 'Login failed: No authentication token received');
+      }
 
       // Store tokens
       this.setTokens(token, refreshToken, rememberMe);
@@ -81,7 +89,7 @@ class AuthService {
       logger.info('Login successful');
       eventBus.emit('auth:login', user);
 
-      return response.data.data;
+      return { token, refreshToken, user };
     } catch (error) {
       logger.error('Login failed:', error);
       throw this.handleError(error);
