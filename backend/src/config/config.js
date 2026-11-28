@@ -48,11 +48,16 @@ const config = {
   aiService: {
     url: (() => {
       let rawUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim();
-      if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
-        // If it's a host from Render without protocol, prepend http://
-        rawUrl = `http://${rawUrl}`;
+      rawUrl = rawUrl.replace(/^https?:\/\//, '');
+
+      // On Render Free Tier, internal private networking between free web services is not routed.
+      // If host has no dot and is not localhost, it is a Render service name -> append .onrender.com
+      if (!rawUrl.includes('.') && !rawUrl.includes('localhost') && !rawUrl.includes('127.0.0.1')) {
+        rawUrl = `${rawUrl}.onrender.com`;
       }
-      return rawUrl;
+
+      const isLocal = rawUrl.includes('localhost') || rawUrl.includes('127.0.0.1');
+      return `${isLocal ? 'http' : 'https'}://${rawUrl}`;
     })(),
     timeout: parseInt(process.env.AI_SERVICE_TIMEOUT) || 30000,
     maxRetries: parseInt(process.env.AI_SERVICE_MAX_RETRIES) || 3,
