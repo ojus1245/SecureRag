@@ -31,6 +31,7 @@ import { auditService } from '../../services/auditService';
 import { useChat } from '../../hooks/useChat';
 import { useAuth } from '../../hooks/useAuth';
 import { useWebSocket } from '../../hooks/useWebSocket';
+import { getWebSocketUrl } from '../../constants/api';
 
 const ChatWindow = ({ conversationId, onConversationChange, initialQuery, targetDocumentId, targetDocumentTitle }) => {
   const { user } = useAuth();
@@ -56,8 +57,7 @@ const ChatWindow = ({ conversationId, onConversationChange, initialQuery, target
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
 
-  // FIXED: Use import.meta.env instead of process.env
-  const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:5000/ws';
+  const wsUrl = getWebSocketUrl();
   const { connectionStatus, subscribe } = useWebSocket(wsUrl);
 
   // Auto-fill initialQuery if provided

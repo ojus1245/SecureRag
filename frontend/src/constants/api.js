@@ -22,6 +22,17 @@ if (resolvedApiUrl) {
 
 export const API_BASE_URL = resolvedApiUrl;
 
+// Helper to get normalized WebSocket URL
+export const getWebSocketUrl = () => {
+  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
+  if (resolvedApiUrl) {
+    const cleanHost = resolvedApiUrl.replace(/^https?:\/\//, '');
+    const protocol = resolvedApiUrl.startsWith('https://') ? 'wss:' : 'ws:';
+    return `${protocol}//${cleanHost}/ws`;
+  }
+  return 'ws://localhost:5000/ws';
+};
+
 export const API_ENDPOINTS = {
   // Auth
   AUTH: {

@@ -46,7 +46,14 @@ const config = {
 
   // AI Service Configuration
   aiService: {
-    url: process.env.AI_SERVICE_URL || 'http://localhost:8000',
+    url: (() => {
+      let rawUrl = (process.env.AI_SERVICE_URL || 'http://localhost:8000').trim();
+      if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) {
+        // If it's a host from Render without protocol, prepend http://
+        rawUrl = `http://${rawUrl}`;
+      }
+      return rawUrl;
+    })(),
     timeout: parseInt(process.env.AI_SERVICE_TIMEOUT) || 30000,
     maxRetries: parseInt(process.env.AI_SERVICE_MAX_RETRIES) || 3,
     apiKey: process.env.AI_SERVICE_API_KEY || '',

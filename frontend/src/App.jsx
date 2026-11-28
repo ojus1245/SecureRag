@@ -18,7 +18,7 @@ import { store } from './store';
 import { getCurrentUser, selectIsAuthenticated, clearAuth } from './store/authSlice';
 import { resetChat } from './store/chatSlice';
 import { authService } from './services/authService';
-import { API_BASE_URL } from './constants/api';
+import { API_BASE_URL, getWebSocketUrl } from './constants/api';
 import { lightTheme, darkTheme } from './themes';
 import { useTheme } from './hooks/useTheme';
 import { useAuth } from './hooks/useAuth';
@@ -144,18 +144,7 @@ const AppContent = () => {
 
   const theme = isDarkMode ? darkTheme : lightTheme;
 
-  // Dynamically resolve WebSocket URL based on API_BASE_URL
-  const getWsUrl = () => {
-    if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
-    let base = API_BASE_URL;
-    if (base) {
-      const cleanHost = base.replace(/^https?:\/\//, '');
-      const protocol = base.startsWith('https://') ? 'wss:' : 'ws:';
-      return `${protocol}//${cleanHost}/ws`;
-    }
-    return 'ws://localhost:5000/ws';
-  };
-  const wsUrl = getWsUrl();
+  const wsUrl = getWebSocketUrl();
   const { connectionStatus, sendMessage } = useWebSocket(wsUrl);
 
   // Check authentication on mount

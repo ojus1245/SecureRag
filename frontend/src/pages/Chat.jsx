@@ -33,6 +33,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { formatDate } from '../utils/helpers';
 import { eventBus } from '../utils/eventBus';
+import { getWebSocketUrl } from '../constants/api';
 
 const Chat = () => {
     const { conversationId } = useParams();
@@ -47,7 +48,7 @@ const Chat = () => {
     const [activeTab, setActiveTab] = useState(0);
     const [selectedConversation, setSelectedConversation] = useState(conversationId);
 
-    const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:5000/ws';
+    const wsUrl = getWebSocketUrl();
     const { connectionStatus, sendMessage: wsSend } = useWebSocket(wsUrl);
 
     const fetchConversations = useCallback(async () => {
