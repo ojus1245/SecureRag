@@ -1,6 +1,7 @@
 const Document = require('../models/Document');
 const DocumentACL = require('../models/DocumentACL');
 const User = require('../models/User');
+const config = require('../config/config');
 
 // FIXED: Removed curly braces to match `module.exports = new Service()`
 const documentService = require('../services/document.service');
@@ -269,7 +270,7 @@ class DocumentController {
       }
 
       try {
-        const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+        const aiServiceUrl = config.aiService.url;
         const response = await axios.post(
           `${aiServiceUrl}/safety/check`,
           { text },
@@ -510,7 +511,7 @@ class DocumentController {
       // Sample safety check on first 5 rows
       const safetyResults = [];
       try {
-        const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+        const aiServiceUrl = config.aiService.url;
         for (let i = 0; i < Math.min(5, results.length); i++) {
           const row = results[i];
           if (row.content) {

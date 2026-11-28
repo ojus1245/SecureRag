@@ -1,3 +1,4 @@
+const config = require('../config/config');
 const ragService = require('../services/rag.service');
 const aiService = require('../services/ai.service');
 const auditService = require('../services/audit.service');
@@ -25,7 +26,7 @@ class ChatController {
       }
 
       try {
-        const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+        const aiServiceUrl = config.aiService.url;
         
         const response = await axios.post(
           `${aiServiceUrl}/safety/check`,
@@ -127,7 +128,7 @@ class ChatController {
       // Safety check
       let safetyCheck;
       try {
-        const aiServiceUrl = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+        const aiServiceUrl = config.aiService.url;
         const safetyResponse = await axios.post(
           `${aiServiceUrl}/safety/check`,
           { text: query },
