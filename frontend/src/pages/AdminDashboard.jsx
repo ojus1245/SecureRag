@@ -87,7 +87,8 @@ const AdminDashboard = () => {
 
         try {
             const result = await adminService.getDashboardStats();
-            setStats(result);
+            const payload = result?.data || result || {};
+            setStats(payload);
         } catch (error) {
             console.error('Failed to fetch stats:', error);
             setError('Failed to load dashboard statistics');
@@ -253,13 +254,13 @@ const AdminDashboard = () => {
                                 subheader="Latest system events"
                             />
                             <CardContent>
-                                {stats?.recentActivity?.length === 0 ? (
+                                {!Array.isArray(stats?.recentActivity) || stats.recentActivity.length === 0 ? (
                                     <Typography variant="body2" color="text.secondary">
                                         No recent activity
                                     </Typography>
                                 ) : (
                                     <List>
-                                        {stats?.recentActivity?.map((activity, index) => (
+                                        {(Array.isArray(stats.recentActivity) ? stats.recentActivity : []).map((activity, index) => (
                                             <React.Fragment key={index}>
                                                 <ListItem>
                                                     <ListItemAvatar>

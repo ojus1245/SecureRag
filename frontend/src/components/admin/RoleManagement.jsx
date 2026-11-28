@@ -109,10 +109,12 @@ const RoleManagement = () => {
 
         try {
             const result = await roleService.getRoles();
-            setRoles(result.roles || result);
+            const rolesData = result?.data?.roles || result?.roles || (Array.isArray(result) ? result : []);
+            setRoles(Array.isArray(rolesData) ? rolesData : []);
         } catch (error) {
             console.error('Failed to fetch roles:', error);
             setError('Failed to load roles');
+            setRoles([]);
         } finally {
             setLoading(false);
         }
