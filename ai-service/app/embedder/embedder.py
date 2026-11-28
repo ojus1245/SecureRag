@@ -6,37 +6,43 @@ import logging
 import hashlib
 from typing import List, Optional, Dict, Any
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 logger = logging.getLogger(__name__)
 
 
 class Embedder:
-    """Generate embeddings for text using sentence transformers"""
+    """Generate embeddings for text using sentence transformers with lazy loading"""
     
     def __init__(self, model_name: str = "sentence-transformers/all-MiniLM-L6-v2"):
         self.model_name = model_name
         self.model = None
         self.dimensions = 384  # Default for all-MiniLM-L6-v2
-        self._initialize_model()
+        self._is_loaded = False
     
     def _initialize_model(self):
-        """Initialize the embedding model"""
+        """Initialize the embedding model lazily upon first use"""
+        if self._is_loaded and self.model is not None:
+            return
         try:
+            from sentence_transformers import SentenceTransformer
             logger.info(f"Loading embedding model: {self.model_name}")
             self.model = SentenceTransformer(self.model_name)
             self.dimensions = self.model.get_sentence_embedding_dimension()
+            self._is_loaded = True
             logger.info(f"Embedding model loaded. Dimensions: {self.dimensions}")
         except Exception as e:
             logger.error(f"Failed to load embedding model: {str(e)}")
             # Fallback to a simpler model if loading fails
             self.model_name = "sentence-transformers/paraphrase-MiniLM-L3-v2"
+            from sentence_transformers import SentenceTransformer
             self.model = SentenceTransformer(self.model_name)
             self.dimensions = self.model.get_sentence_embedding_dimension()
+            self._is_loaded = True
     
     async def embed_text(self, text: str) -> List[float]:
         """Generate embedding for a single text"""
         try:
+            self._initialize_model()
             embedding = self.model.encode(text, normalize_embeddings=True)
             return embedding.tolist()
         except Exception as e:
@@ -46,6 +52,7 @@ class Embedder:
     async def embed_batch(self, texts: List[str]) -> List[List[float]]:
         """Generate embeddings for multiple texts"""
         try:
+            self._initialize_model()
             embeddings = self.model.encode(texts, normalize_embeddings=True)
             return embeddings.tolist()
         except Exception as e:
