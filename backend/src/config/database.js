@@ -39,9 +39,9 @@ class DatabaseManager {
       // Create indexes
       await this.createIndexes();
 
-      // Seed default roles and admin user
+      // Seed default roles and users
       await this.seedDefaultRoles();
-      await this.seedDefaultAdmin();
+      await this.seedDefaultUsers();
 
       return mongoose.connection;
     } catch (error) {
@@ -169,41 +169,89 @@ class DatabaseManager {
   }
 
   /**
-   * Seed default admin user if not exists
+   * Seed default demo users for all roles (admin, manager, analyst, auditor, viewer)
    */
-  async seedDefaultAdmin() {
+  async seedDefaultUsers() {
     try {
       const User = require('../models/User');
       const Role = require('../models/Role');
 
-      const adminRole = await Role.findOne({ name: 'admin' });
-      if (!adminRole) {
-        logger.warn('Admin role not found during admin seeding');
-        return;
-      }
-
-      const existingAdmin = await User.findOne({
-        $or: [{ username: 'admin' }, { email: 'admin@securerag.com' }]
-      });
-
-      if (!existingAdmin) {
-        const admin = new User({
+      const defaultAccounts = [
+        {
           username: 'admin',
           email: 'admin@securerag.com',
           password: 'Admin@123456',
           fullName: 'System Administrator',
           department: 'Security & Compliance',
           securityClearance: 'restricted',
-          role: adminRole._id,
-          isActive: true
+          roleName: 'admin'
+        },
+        {
+          username: 'manager',
+          email: 'manager@securerag.com',
+          password: 'Manager@123456',
+          fullName: 'Operations Manager',
+          department: 'Operations',
+          securityClearance: 'confidential',
+          roleName: 'manager'
+        },
+        {
+          username: 'analyst',
+          email: 'analyst@securerag.com',
+          password: 'Analyst@123456',
+          fullName: 'Data Analyst',
+          department: 'Analytics',
+          securityClearance: 'internal',
+          roleName: 'analyst'
+        },
+        {
+          username: 'auditor',
+          email: 'auditor@securerag.com',
+          password: 'Auditor@123456',
+          fullName: 'Compliance Auditor',
+          department: 'Audit & Risk',
+          securityClearance: 'internal',
+          roleName: 'auditor'
+        },
+        {
+          username: 'viewer',
+          email: 'viewer@securerag.com',
+          password: 'Viewer@123456',
+          fullName: 'Standard Viewer',
+          department: 'General',
+          securityClearance: 'public',
+          roleName: 'viewer'
+        }
+      ];
+
+      for (const account of defaultAccounts) {
+        const role = await Role.findOne({ name: account.roleName });
+        if (!role) {
+          logger.warn(`Role ${account.roleName} not found during user seeding`);
+          continue;
+        }
+
+        const existing = await User.findOne({
+          $or: [{ username: account.username }, { email: account.email }]
         });
-        await admin.save();
-        logger.info('✅ Default admin user created successfully: admin@securerag.com');
-      } else {
-        logger.info('Default admin user already exists');
+
+        if (!existing) {
+          const newUser = new User({
+            username: account.username,
+            email: account.email,
+            password: account.password,
+            fullName: account.fullName,
+            department: account.department,
+            securityClearance: account.securityClearance,
+            role: role._id,
+            isActive: true
+          });
+          await newUser.save();
+          logger.info(`✅ Default user created: ${account.email} (${account.roleName})`);
+        }
       }
     } catch (error) {
-      logger.error('Failed to seed default admin:', error);
+      logger.error('Failed to seed default users:', error);
     }
   }
 
