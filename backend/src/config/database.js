@@ -187,39 +187,39 @@ class DatabaseManager {
           roleName: 'admin'
         },
         {
-          username: 'manager',
-          email: 'manager@securerag.com',
-          password: 'Manager@123456',
-          fullName: 'Operations Manager',
+          username: 'manager_sarah',
+          email: 'sarah.manager@securerag.com',
+          password: 'User@123456',
+          fullName: 'Sarah Jenkins',
           department: 'Operations',
           securityClearance: 'confidential',
           roleName: 'manager'
         },
         {
-          username: 'analyst',
-          email: 'analyst@securerag.com',
-          password: 'Analyst@123456',
-          fullName: 'Data Analyst',
-          department: 'Analytics',
-          securityClearance: 'internal',
+          username: 'analyst_david',
+          email: 'david.analyst@securerag.com',
+          password: 'User@123456',
+          fullName: 'David Chen',
+          department: 'Security & Compliance',
+          securityClearance: 'confidential',
           roleName: 'analyst'
         },
         {
-          username: 'auditor',
-          email: 'auditor@securerag.com',
-          password: 'Auditor@123456',
-          fullName: 'Compliance Auditor',
-          department: 'Audit & Risk',
-          securityClearance: 'internal',
+          username: 'auditor_elena',
+          email: 'elena.auditor@securerag.com',
+          password: 'User@123456',
+          fullName: 'Elena Rostova',
+          department: 'Internal Audit',
+          securityClearance: 'restricted',
           roleName: 'auditor'
         },
         {
-          username: 'viewer',
-          email: 'viewer@securerag.com',
-          password: 'Viewer@123456',
-          fullName: 'Standard Viewer',
-          department: 'General',
-          securityClearance: 'public',
+          username: 'viewer_kevin',
+          email: 'kevin.viewer@securerag.com',
+          password: 'User@123456',
+          fullName: 'Kevin Patel',
+          department: 'IT',
+          securityClearance: 'internal',
           roleName: 'viewer'
         }
       ];
@@ -248,6 +248,13 @@ class DatabaseManager {
           });
           await newUser.save();
           logger.info(`✅ Default user created: ${account.email} (${account.roleName})`);
+        } else {
+          // Keep existing fields in sync with requested role, department and clearance
+          existing.role = role._id;
+          existing.department = account.department;
+          existing.securityClearance = account.securityClearance;
+          existing.isActive = true;
+          await existing.save();
         }
       }
     } catch (error) {
