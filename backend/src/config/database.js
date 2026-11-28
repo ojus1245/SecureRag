@@ -39,8 +39,9 @@ class DatabaseManager {
       // Create indexes
       await this.createIndexes();
 
-      // Seed default roles
+      // Seed default roles and admin user
       await this.seedDefaultRoles();
+      await this.seedDefaultAdmin();
 
       return mongoose.connection;
     } catch (error) {
@@ -164,6 +165,45 @@ class DatabaseManager {
       logger.info('✅ Default roles verified and synchronized successfully');
     } catch (error) {
       logger.error('Failed to seed default roles:', error);
+    }
+  }
+
+  /**
+   * Seed default admin user if not exists
+   */
+  async seedDefaultAdmin() {
+    try {
+      const User = require('../models/User');
+      const Role = require('../models/Role');
+
+      const adminRole = await Role.findOne({ name: 'admin' });
+      if (!adminRole) {
+        logger.warn('Admin role not found during admin seeding');
+        return;
+      }
+
+      const existingAdmin = await User.findOne({
+        $or: [{ username: 'admin' }, { email: 'admin@securerag.com' }]
+      });
+
+      if (!existingAdmin) {
+        const admin = new User({
+          username: 'admin',
+          email: 'admin@securerag.com',
+          password: 'Admin@123456',
+          fullName: 'System Administrator',
+          department: 'Security & Compliance',
+          securityClearance: 'restricted',
+          role: adminRole._id,
+          isActive: true
+        });
+        await admin.save();
+        logger.info('✅ Default admin user created successfully: admin@securerag.com');
+      } else {
+        logger.info('Default admin user already exists');
+      }
+    } catch (error) {
+      logger.error('Failed to seed default admin:', error);
     }
   }
 

@@ -143,13 +143,13 @@ const AppContent = () => {
 
   const theme = isDarkMode ? darkTheme : lightTheme;
 
-  // Dynamically resolve WebSocket URL based on API_BASE_URL or window location
+  // Dynamically resolve WebSocket URL based on API_BASE_URL
   const getWsUrl = () => {
     if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL;
-    const apiUrl = import.meta.env.VITE_API_URL;
-    if (apiUrl) {
-      const cleanHost = apiUrl.replace(/^https?:\/\//, '');
-      const protocol = apiUrl.startsWith('http://') ? 'ws:' : 'wss:';
+    let base = API_BASE_URL;
+    if (base) {
+      const cleanHost = base.replace(/^https?:\/\//, '');
+      const protocol = base.startsWith('https://') ? 'wss:' : 'ws:';
       return `${protocol}//${cleanHost}/ws`;
     }
     return 'ws://localhost:5000/ws';
