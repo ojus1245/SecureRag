@@ -15,8 +15,7 @@
     "test": "jest --coverage",
     "test:watch": "jest --watch",
     "test:e2e": "cypress open",
-    "analyze": "vite-bundle-analyzer",
-    "prepare": "node -e \"if (process.env.NODE_ENV !== 'production' && !process.env.CI && require('fs').existsSync('../.git')) { require('child_process').execSync('husky install') }\""
+    "analyze": "vite-bundle-analyzer"
   },
   "dependencies": {
     "@emotion/react": "^11.11.1",
