@@ -1,9 +1,25 @@
 // Get API URL from environment or default to backend server
-// Automatically prepend https:// if Render provides a host without protocol
+// If Render fromService provides an internal host (e.g. securerag-backend-xxxx without dots),
+// append .onrender.com because the browser (client-side) needs the public internet FQDN.
 let resolvedApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
-if (resolvedApiUrl && !resolvedApiUrl.startsWith('http://') && !resolvedApiUrl.startsWith('https://')) {
-  resolvedApiUrl = `https://${resolvedApiUrl}`;
+
+if (resolvedApiUrl) {
+  resolvedApiUrl = resolvedApiUrl.trim();
+  // Strip existing protocol if any to normalize
+  resolvedApiUrl = resolvedApiUrl.replace(/^https?:\/\//, '');
+
+  // If it does not contain any dot (e.g. 'securerag-backend-o2e3'), it's Render's private service name
+  if (!resolvedApiUrl.includes('.') && !resolvedApiUrl.includes('localhost')) {
+    resolvedApiUrl = `${resolvedApiUrl}.onrender.com`;
+  }
+
+  // Prepend https (or http for localhost)
+  if (!resolvedApiUrl.startsWith('http://') && !resolvedApiUrl.startsWith('https://')) {
+    const isLocal = resolvedApiUrl.includes('localhost') || resolvedApiUrl.includes('127.0.0.1');
+    resolvedApiUrl = `${isLocal ? 'http' : 'https'}://${resolvedApiUrl}`;
+  }
 }
+
 export const API_BASE_URL = resolvedApiUrl;
 
 export const API_ENDPOINTS = {
