@@ -82,13 +82,35 @@ class DocumentRetriever:
                        document_ids: Optional[List[str]] = None,
                        top_k: int = 5,
                        filters: Optional[Dict[str, Any]] = None,
-                       use_reranking: bool = False) -> Dict[str, Any]:
+                       use_reranking: bool = False,
+                       candidates_override: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
         """
         Retrieve relevant document chunks using ChromaDB vector search
         with fallback to keyword scoring.
         """
         try:
             start_time = datetime.now()
+
+            # If candidates were provided in the request, register them into the vector store
+            if candidates_override:
+                for c in candidates_override:
+                    cid = str(c.get("id") or c.get("documentId") or "")
+                    if cid:
+                        self.vector_store[cid] = {
+                            "documentId": cid,
+                            "content": c.get("content", ""),
+                            "metadata": {
+                                "title": c.get("title", ""),
+                                "department": c.get("department", ""),
+                                "classification": c.get("classification", ""),
+                                "tags": c.get("tags", [])
+                            }
+                        }
+                        if hasattr(self, 'chroma_store') and self.chroma_store:
+                            try:
+                                self.chroma_store.add_document(cid, c.get("content", ""), self.vector_store[cid]["metadata"])
+                            except Exception:
+                                pass
 
             # Check cache
             cache_key = self._get_cache_key(query, document_ids, top_k)

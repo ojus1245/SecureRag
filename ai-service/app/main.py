@@ -340,13 +340,19 @@ async def delete_rag_document(document_id: str):
 # ============================================
 
 @app.post("/rag/retrieve")
-async def retrieve_documents(request: RetrievalRequest):
+async def retrieve_documents(request: Dict[str, Any]):
     """Retrieve relevant documents"""
     try:
+        query = request.get("query", "")
+        document_ids = request.get("document_ids") or request.get("documentIds")
+        max_results = request.get("max_results") or request.get("maxResults") or 5
+        candidates = request.get("candidates")
+
         results = await retriever.retrieve(
-            query=request.query,
-            document_ids=request.document_ids,
-            top_k=request.max_results
+            query=query,
+            document_ids=document_ids,
+            top_k=int(max_results),
+            candidates_override=candidates
         )
         return results
     except Exception as e:

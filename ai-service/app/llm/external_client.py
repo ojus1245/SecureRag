@@ -20,10 +20,10 @@ class ExternalLLMClient:
     def __init__(self, api_key: Optional[str] = None):
         # Prefer constructor arg, fall back to env
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
-        self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        self.model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
         self.base_url = "https://generativelanguage.googleapis.com/v1beta"
-        self.timeout = 60
-        self.max_retries = 2
+        self.timeout = 25
+        self.max_retries = 1
 
         self.stats = {
             "total_requests": 0,

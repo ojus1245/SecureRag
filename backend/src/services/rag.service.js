@@ -126,14 +126,25 @@ class RAGService {
         };
       }
 
-      // Call AI service for retrieval
+      // Call AI service for retrieval (include full candidate text & metadata for instant zero-latency match)
       const targetIds = accessibleDocuments.map(doc => doc._id.toString());
+      const candidateList = accessibleDocuments.map(doc => ({
+        id: doc._id.toString(),
+        documentId: doc._id.toString(),
+        title: doc.title,
+        content: doc.content || '',
+        department: doc.department || '',
+        classification: doc.classification || 'internal',
+        tags: doc.tags || []
+      }));
+
       const response = await axios.post(
         `${this.aiServiceUrl}/rag/retrieve`,
         {
           query,
           document_ids: targetIds,
           documentIds: targetIds,
+          candidates: candidateList,
           maxResults,
           userId: userId.toString()
         },
