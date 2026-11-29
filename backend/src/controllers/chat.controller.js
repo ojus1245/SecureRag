@@ -207,9 +207,10 @@ class ChatController {
         );
       } catch (generationError) {
         logger.error('Response generation failed:', generationError);
-        // Fallback response if generation encounters an issue
+        console.error('CHAT GENERATION ERROR:', generationError.message, generationError.stack);
+        // Fallback response with exact error for debugging
         response = {
-          text: `I received your question: "${query}". However, the AI response service encountered a temporary error. If you have uploaded documents, please ensure they have been indexed.`,
+          text: `[Error: ${generationError.message}] I received your question: "${query}". However, the AI response service encountered a temporary error. If you have uploaded documents, please ensure they have been indexed.`,
           citations: [],
           confidence: 0.5
         };
