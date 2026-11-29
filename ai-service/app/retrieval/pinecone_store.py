@@ -5,8 +5,11 @@ Handles chunking, persistent cloud vector storage, and RBAC metadata pre-filteri
 
 import os
 import re
+import base64
+import hashlib
 import logging
 from typing import List, Dict, Any, Optional
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +30,21 @@ class PineconeVectorStore:
         self.pc = None
         self.index = None
         self.enabled = False
+
+        # Derive distance-preserving vector encryption & metadata encryption from ENCRYPTION_KEY
+        enc_secret = os.getenv("ENCRYPTION_KEY", "securerag-default-vector-key").encode("utf-8")
+        key_digest = hashlib.sha256(enc_secret).digest()
+        seed = int.from_bytes(key_digest[:8], "big")
+        rng = np.random.default_rng(seed)
+        self._perm = rng.permutation(self.dimension)
+        self._signs = rng.choice([-1.0, 1.0], size=self.dimension)
+
+        try:
+            from cryptography.fernet import Fernet
+            fernet_key = base64.urlsafe_b64encode(key_digest)
+            self._fernet = Fernet(fernet_key)
+        except Exception:
+            self._fernet = None
 
         if not self.api_key:
             logger.warning(
@@ -73,6 +91,32 @@ class PineconeVectorStore:
             from app.embedder.embedder import EmbeddingGenerator
             self.embedder = EmbeddingGenerator()
         return self.embedder
+
+    def _encrypt_vector(self, vec: List[float]) -> List[float]:
+        """Distance-preserving orthogonal encryption (permutation + sign-flip) for cosine similarity."""
+        arr = np.asarray(vec, dtype=np.float32)
+        if arr.shape[0] != self.dimension:
+            return arr.tolist()
+        encrypted = arr[self._perm] * self._signs
+        return encrypted.tolist()
+
+    def _encrypt_text(self, text: str) -> str:
+        """Encrypt chunk text before storing in Pinecone metadata."""
+        if not self._fernet or not text:
+            return text[:3500]
+        token = self._fernet.encrypt(text[:2000].encode("utf-8")).decode("utf-8")
+        return f"enc:{token}"
+
+    def _decrypt_text(self, text: str) -> str:
+        """Decrypt chunk text retrieved from Pinecone metadata."""
+        if not text:
+            return ""
+        if text.startswith("enc:") and self._fernet:
+            try:
+                return self._fernet.decrypt(text[4:].encode("utf-8")).decode("utf-8")
+            except Exception:
+                return ""
+        return text
 
     def chunk_document(self, content: str, chunk_size: int = 800, overlap: int = 100) -> List[str]:
         """
@@ -121,10 +165,10 @@ class PineconeVectorStore:
 
         return chunks
 
-    def add_document(self, document_id: str, content: str, metadata: Dict[str, Any]) -> int:
+    async def add_document(self, document_id: str, content: str, metadata: Dict[str, Any]) -> int:
         """
-        Chunks the document content, generates embeddings, and upserts all chunks
-        into Pinecone with attached RBAC metadata.
+        Chunks the document content, generates embeddings, encrypts vectors & text,
+        and upserts all chunks into Pinecone with attached RBAC metadata.
         Returns the number of chunks added.
         """
         if not self.enabled or not self.index:
@@ -140,7 +184,7 @@ class PineconeVectorStore:
             return 0
 
         embedder = self._get_embedder()
-        embeddings = embedder.embed_batch(chunks)
+        embeddings = await embedder.embed_batch(chunks)
 
         title = str(metadata.get("title", "Untitled"))
         department = str(metadata.get("department", "All"))
@@ -154,9 +198,10 @@ class PineconeVectorStore:
             vec = embeddings[i]
             if hasattr(vec, "tolist"):
                 vec = vec.tolist()
+            encrypted_vec = self._encrypt_vector(vec)
             vectors.append({
                 "id": f"{document_id}_chunk_{i}",
-                "values": vec,
+                "values": encrypted_vec,
                 "metadata": {
                     "documentId": str(document_id),
                     "chunkIndex": i,
@@ -166,7 +211,7 @@ class PineconeVectorStore:
                     "classification": classification,
                     "owner": owner,
                     "tags": tags_str,
-                    "text": chunk_text[:3500],  # Stay safely within Pinecone 40KB metadata limit
+                    "text": self._encrypt_text(chunk_text),
                 },
             })
 
@@ -188,7 +233,7 @@ class PineconeVectorStore:
         except Exception as e:
             logger.warning(f"Could not delete chunks for {document_id} from Pinecone: {e}")
 
-    def query_chunks(
+    async def query_chunks(
         self,
         query: str,
         n_results: int = 5,
@@ -197,15 +242,16 @@ class PineconeVectorStore:
         classification: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Vector search top matching chunks in Pinecone with native metadata filtering.
+        Vector search top matching chunks in Pinecone with encrypted query vector & metadata filtering.
         """
         if not self.enabled or not self.index:
             return []
 
         embedder = self._get_embedder()
-        query_vec = embedder.embed_text(query)
+        query_vec = await embedder.embed_text(query)
         if hasattr(query_vec, "tolist"):
             query_vec = query_vec.tolist()
+        encrypted_query_vec = self._encrypt_vector(query_vec)
 
         filter_clauses = []
         if allowed_document_ids and len(allowed_document_ids) > 0:
@@ -225,7 +271,7 @@ class PineconeVectorStore:
             where_filter = {"$and": filter_clauses}
 
         results = self.index.query(
-            vector=query_vec,
+            vector=encrypted_query_vec,
             top_k=n_results,
             filter=where_filter,
             include_metadata=True,
@@ -234,7 +280,7 @@ class PineconeVectorStore:
         matched_chunks = []
         for match in results.get("matches", []):
             meta = match.get("metadata", {})
-            chunk_text = meta.get("text", "")
+            chunk_text = self._decrypt_text(meta.get("text", ""))
             score = round(max(0.0, min(1.0, float(match.get("score", 0.0)))), 3)
 
             matched_chunks.append({

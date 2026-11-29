@@ -110,9 +110,9 @@ class DocumentRetriever:
                         }
                         if hasattr(self, 'chroma_store') and self.chroma_store:
                             try:
-                                self.chroma_store.add_document(cid, c.get("content", ""), self.vector_store[cid]["metadata"])
-                            except Exception:
-                                pass
+                                await self.chroma_store.add_document(cid, c.get("content", ""), self.vector_store[cid]["metadata"])
+                            except Exception as pe:
+                                logger.warning(f"Pinecone upsert failed for {cid}: {pe}")
 
             # Check cache
             cache_key = self._get_cache_key(query, document_ids, top_k)
@@ -125,7 +125,7 @@ class DocumentRetriever:
             try:
                 dept_filter = filters.get("department") if filters else None
                 class_filter = filters.get("classification") if filters else None
-                chroma_chunks = self.chroma_store.query_chunks(
+                chroma_chunks = await self.chroma_store.query_chunks(
                     query=query,
                     n_results=top_k * 2,
                     allowed_document_ids=document_ids,
