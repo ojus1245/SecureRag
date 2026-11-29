@@ -1,0 +1,264 @@
+"""
+Pinecone Vector Store integration for SecureRAG.
+Handles chunking, persistent cloud vector storage, and RBAC metadata pre-filtering.
+"""
+
+import os
+import re
+import logging
+from typing import List, Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class PineconeVectorStore:
+    def __init__(
+        self,
+        index_name: Optional[str] = None,
+        dimension: int = 384,
+        embedder=None,
+    ):
+        self.api_key = os.getenv("PINECONE_API_KEY", "").strip()
+        self.index_name = index_name or os.getenv("PINECONE_INDEX_NAME", "securerag-index").strip()
+        self.cloud = os.getenv("PINECONE_CLOUD", "aws").strip()
+        self.region = os.getenv("PINECONE_REGION", "us-east-1").strip()
+        self.dimension = dimension
+        self.embedder = embedder
+        self.pc = None
+        self.index = None
+        self.enabled = False
+
+        if not self.api_key:
+            logger.warning(
+                "PINECONE_API_KEY is not set. PineconeVectorStore is disabled; "
+                "falling back to in-memory retrieval."
+            )
+            return
+
+        try:
+            from pinecone import Pinecone, ServerlessSpec
+
+            self.pc = Pinecone(api_key=self.api_key)
+            existing_indexes = [idx.name for idx in self.pc.list_indexes()]
+
+            if self.index_name not in existing_indexes:
+                logger.info(
+                    f"Creating Pinecone serverless index '{self.index_name}' "
+                    f"(dim={self.dimension}, metric='cosine', cloud={self.cloud}, region={self.region})..."
+                )
+                self.pc.create_index(
+                    name=self.index_name,
+                    dimension=self.dimension,
+                    metric="cosine",
+                    spec=ServerlessSpec(cloud=self.cloud, region=self.region),
+                )
+
+            self.index = self.pc.Index(self.index_name)
+            self.enabled = True
+            stats = self.index.describe_index_stats()
+            logger.info(
+                f"✅ Initialized PineconeVectorStore on index '{self.index_name}'. "
+                f"Existing vectors: {stats.get('total_vector_count', 0)}"
+            )
+        except Exception as e:
+            logger.error(f"Failed to initialize PineconeVectorStore: {e}")
+            self.enabled = False
+
+    def set_embedder(self, embedder):
+        """Attach an embedding generator instance."""
+        self.embedder = embedder
+
+    def _get_embedder(self):
+        if self.embedder is None:
+            from app.embedder.embedder import EmbeddingGenerator
+            self.embedder = EmbeddingGenerator()
+        return self.embedder
+
+    def chunk_document(self, content: str, chunk_size: int = 800, overlap: int = 100) -> List[str]:
+        """
+        Split document text into clean, semantically coherent paragraph chunks.
+        Supports 500+ page documents efficiently.
+        """
+        if not content:
+            return []
+
+        raw_paragraphs = [p.strip() for p in re.split(r'\n\s*\n', content) if p.strip()]
+        chunks = []
+        current_chunk = []
+        current_len = 0
+
+        for para in raw_paragraphs:
+            para_len = len(para)
+            if current_len + para_len > chunk_size and current_chunk:
+                chunks.append("\n\n".join(current_chunk))
+                if len(current_chunk) > 1 and len(current_chunk[-1]) <= overlap:
+                    current_chunk = [current_chunk[-1], para]
+                    current_len = len(current_chunk[0]) + para_len
+                else:
+                    current_chunk = [para]
+                    current_len = para_len
+            else:
+                current_chunk.append(para)
+                current_len += para_len
+
+        if current_chunk:
+            chunks.append("\n\n".join(current_chunk))
+
+        if not chunks and content.strip():
+            words = content.split()
+            current_words = []
+            curr_len = 0
+            for w in words:
+                curr_len += len(w) + 1
+                if curr_len > chunk_size and current_words:
+                    chunks.append(" ".join(current_words))
+                    current_words = current_words[-20:] + [w]
+                    curr_len = sum(len(x) + 1 for x in current_words)
+                else:
+                    current_words.append(w)
+            if current_words:
+                chunks.append(" ".join(current_words))
+
+        return chunks
+
+    def add_document(self, document_id: str, content: str, metadata: Dict[str, Any]) -> int:
+        """
+        Chunks the document content, generates embeddings, and upserts all chunks
+        into Pinecone with attached RBAC metadata.
+        Returns the number of chunks added.
+        """
+        if not self.enabled or not self.index:
+            return 0
+        if not content:
+            logger.warning(f"No content provided for document {document_id}")
+            return 0
+
+        self.delete_document(document_id)
+
+        chunks = self.chunk_document(content)
+        if not chunks:
+            return 0
+
+        embedder = self._get_embedder()
+        embeddings = embedder.embed_batch(chunks)
+
+        title = str(metadata.get("title", "Untitled"))
+        department = str(metadata.get("department", "All"))
+        classification = str(metadata.get("classification", "internal"))
+        owner = str(metadata.get("owner", ""))
+        tags = metadata.get("tags", [])
+        tags_str = ",".join(str(t) for t in tags) if isinstance(tags, list) else str(tags)
+
+        vectors = []
+        for i, chunk_text in enumerate(chunks):
+            vec = embeddings[i]
+            if hasattr(vec, "tolist"):
+                vec = vec.tolist()
+            vectors.append({
+                "id": f"{document_id}_chunk_{i}",
+                "values": vec,
+                "metadata": {
+                    "documentId": str(document_id),
+                    "chunkIndex": i,
+                    "totalChunks": len(chunks),
+                    "title": title,
+                    "department": department,
+                    "classification": classification,
+                    "owner": owner,
+                    "tags": tags_str,
+                    "text": chunk_text[:3500],  # Stay safely within Pinecone 40KB metadata limit
+                },
+            })
+
+        # Upsert in batches of 100
+        batch_size = 100
+        for start in range(0, len(vectors), batch_size):
+            self.index.upsert(vectors=vectors[start : start + batch_size])
+
+        logger.info(f"✅ Added {len(chunks)} chunks to Pinecone for doc: {document_id} ('{title}')")
+        return len(chunks)
+
+    def delete_document(self, document_id: str):
+        """Remove all chunks associated with a document_id."""
+        if not self.enabled or not self.index:
+            return
+        try:
+            self.index.delete(filter={"documentId": {"$eq": str(document_id)}})
+            logger.info(f"Deleted chunks for doc {document_id} from Pinecone")
+        except Exception as e:
+            logger.warning(f"Could not delete chunks for {document_id} from Pinecone: {e}")
+
+    def query_chunks(
+        self,
+        query: str,
+        n_results: int = 5,
+        allowed_document_ids: Optional[List[str]] = None,
+        department: Optional[str] = None,
+        classification: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Vector search top matching chunks in Pinecone with native metadata filtering.
+        """
+        if not self.enabled or not self.index:
+            return []
+
+        embedder = self._get_embedder()
+        query_vec = embedder.embed_text(query)
+        if hasattr(query_vec, "tolist"):
+            query_vec = query_vec.tolist()
+
+        filter_clauses = []
+        if allowed_document_ids and len(allowed_document_ids) > 0:
+            str_ids = [str(x) for x in allowed_document_ids]
+            filter_clauses.append({"documentId": {"$in": str_ids}})
+
+        if department and department != "All":
+            filter_clauses.append({"department": {"$in": [department, "All", ""]}})
+
+        if classification:
+            filter_clauses.append({"classification": {"$eq": classification}})
+
+        where_filter = None
+        if len(filter_clauses) == 1:
+            where_filter = filter_clauses[0]
+        elif len(filter_clauses) > 1:
+            where_filter = {"$and": filter_clauses}
+
+        results = self.index.query(
+            vector=query_vec,
+            top_k=n_results,
+            filter=where_filter,
+            include_metadata=True,
+        )
+
+        matched_chunks = []
+        for match in results.get("matches", []):
+            meta = match.get("metadata", {})
+            chunk_text = meta.get("text", "")
+            score = round(max(0.0, min(1.0, float(match.get("score", 0.0)))), 3)
+
+            matched_chunks.append({
+                "chunkId": match.get("id", ""),
+                "documentId": meta.get("documentId"),
+                "title": meta.get("title", "Untitled"),
+                "department": meta.get("department", ""),
+                "classification": meta.get("classification", "internal"),
+                "chunkIndex": meta.get("chunkIndex", 0),
+                "totalChunks": meta.get("totalChunks", 1),
+                "content": chunk_text,
+                "snippet": chunk_text[:250],
+                "score": score,
+                "relevanceScore": score,
+                "metadata": meta,
+            })
+
+        return matched_chunks
+
+    def count(self) -> int:
+        if not self.enabled or not self.index:
+            return 0
+        try:
+            stats = self.index.describe_index_stats()
+            return int(stats.get("total_vector_count", 0))
+        except Exception:
+            return 0

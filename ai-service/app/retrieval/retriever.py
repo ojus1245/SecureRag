@@ -13,17 +13,17 @@ import asyncio
 
 from app.retrieval.scorer import RelevanceScorer
 from app.retrieval.reranker import DocumentReranker
-from app.retrieval.chroma_store import ChromaVectorStore
+from app.retrieval.pinecone_store import PineconeVectorStore
 
 logger = logging.getLogger(__name__)
 
 
 class DocumentRetriever:
-    """Retrieve relevant documents based on query using ChromaDB and fallback search"""
+    """Retrieve relevant documents based on query using Pinecone and fallback search"""
 
     def __init__(self, vector_store=None, persist_path="vector_store.json", chroma_path="./chroma_db"):
         self.persist_path = persist_path
-        self.chroma_store = ChromaVectorStore(persist_directory=chroma_path)
+        self.chroma_store = PineconeVectorStore()
 
         # Load legacy document metadata store
         if vector_store is not None:
@@ -76,6 +76,8 @@ class DocumentRetriever:
     def set_embedder(self, embedder):
         """Set embedder for query processing"""
         self.embedder = embedder
+        if hasattr(self, 'chroma_store') and self.chroma_store:
+            self.chroma_store.set_embedder(embedder)
 
     async def retrieve(self,
                        query: str,

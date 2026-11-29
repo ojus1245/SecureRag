@@ -28,6 +28,14 @@ services:
         value: gemini-3.5-flash-lite
       - key: GEMINI_API_KEY
         sync: false # Set in Render Dashboard
+      - key: PINECONE_API_KEY
+        sync: false # Set in Render Dashboard
+      - key: PINECONE_INDEX_NAME
+        value: securerag-index
+      - key: PINECONE_CLOUD
+        value: aws
+      - key: PINECONE_REGION
+        value: us-east-1
       - key: AI_SERVICE_API_KEY
         generateValue: true
       - key: ENCRYPTION_KEY
