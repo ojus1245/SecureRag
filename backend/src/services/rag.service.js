@@ -8,7 +8,7 @@ const { logAuditEvent } = require('../middleware/auditLogger');
 class RAGService {
   constructor() {
     this.aiServiceUrl = config.aiService.url;
-    this.retrievalTimeout = 30000;
+    this.retrievalTimeout = 60000;
     this.maxRetries = 3;
   }
 
