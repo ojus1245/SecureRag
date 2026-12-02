@@ -70,7 +70,16 @@ export default defineConfig(({ command, mode }) => {
       sourcemap: !isProduction,
       minify: isProduction ? 'esbuild' : false,
       cssCodeSplit: true,
-      chunkSizeWarningLimit: 1000
+      chunkSizeWarningLimit: 1000,
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom', 'react-router-dom', '@reduxjs/toolkit', 'react-redux'],
+            'vendor-mui': ['@mui/material', '@mui/icons-material', '@emotion/react', '@emotion/styled'],
+            'vendor-charts': ['recharts']
+          }
+        }
+      }
     },
 
     // CSS configuration

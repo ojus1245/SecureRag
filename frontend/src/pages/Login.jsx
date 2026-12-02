@@ -34,6 +34,7 @@ import {
 import { useAuth } from '../hooks/useAuth';
 import { authService } from '../services/authService';
 import { auditService } from '../services/auditService';
+import { API_BASE_URL } from '../constants/api';
 
 const Login = () => {
   const navigate = useNavigate();
@@ -54,6 +55,18 @@ const Login = () => {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [lockoutTime, setLockoutTime] = useState(null);
+  const [wakingUp, setWakingUp] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setWakingUp(true);
+    fetch(`${API_BASE_URL}/api/warmup`)
+      .catch(() => {})
+      .finally(() => {
+        if (active) setWakingUp(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -218,6 +231,11 @@ const Login = () => {
         }}
       >
         {/* Logo */}
+        {wakingUp && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Waking up services...
+          </Alert>
+        )}
         <Box sx={{
           display: 'flex',
           flexDirection: 'column',

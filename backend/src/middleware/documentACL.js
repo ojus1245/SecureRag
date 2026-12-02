@@ -3,6 +3,7 @@ const DocumentACL = require('../models/DocumentACL');
 const User = require('../models/User');
 const logger = require('../utils/logger');
 const AuditLog = require('../models/AuditLog');
+const accessPolicy = require('../utils/accessPolicy');
 
 /**
  * Document Access Control Middleware
@@ -95,13 +96,9 @@ const checkDocumentAccess = async (req, res, next) => {
       return next();
     }
 
-    // Check department-based access
-    if (document.department === req.user.department) {
-      const clearanceLevels = ['public', 'internal', 'confidential', 'restricted'];
-      const userClearanceIndex = clearanceLevels.indexOf(req.user.securityClearance);
-      const docClassificationIndex = clearanceLevels.indexOf(document.classification);
-
-      if (userClearanceIndex >= docClassificationIndex) {
+    // Check department-based access using unified accessPolicy
+    if (accessPolicy.canAccessDocument(req.user, document, null)) {
+      if (document.department === req.user.department) {
         req.document = document;
         req.documentAccess = {
           accessType: 'department',
@@ -110,17 +107,15 @@ const checkDocumentAccess = async (req, res, next) => {
         };
         return next();
       }
-    }
-
-    // Check classification-based access (public documents)
-    if (document.classification === 'public') {
-      req.document = document;
-      req.documentAccess = {
-        accessType: 'public',
-        permissions: ['read'],
-        source: 'public_classification'
-      };
-      return next();
+      if (document.classification === 'public') {
+        req.document = document;
+        req.documentAccess = {
+          accessType: 'public',
+          permissions: ['read'],
+          source: 'public_classification'
+        };
+        return next();
+      }
     }
 
     // Log denied access

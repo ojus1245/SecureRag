@@ -1,9 +1,13 @@
 const Document = require('../models/Document');
 const DocumentACL = require('../models/DocumentACL');
+const crypto = require('crypto');
 const aiClient = require('../utils/aiClient');
 const config = require('../config/config');
 const logger = require('../utils/logger');
+const accessPolicy = require('../utils/accessPolicy');
 const { logAuditEvent } = require('../middleware/auditLogger');
+
+const INDEX_VERSION = '2';
 
 class RAGService {
   constructor() {
@@ -104,6 +108,19 @@ class RAGService {
     }
   }
 
+  computeIndexHash(doc) {
+    const tags = Array.isArray(doc.tags) ? doc.tags.map(String).join(',') : String(doc.tags || '');
+    const parts = [
+      `v:${INDEX_VERSION}`,
+      doc.content || '',
+      doc.title || '',
+      doc.department || '',
+      doc.classification || '',
+      tags
+    ];
+    return crypto.createHash('sha256').update(parts.join('\x1f'), 'utf8').digest('hex');
+  }
+
   /**
    * Retrieve relevant documents for query
    */
@@ -126,16 +143,15 @@ class RAGService {
         };
       }
 
-      // Call AI service for retrieval (include full candidate text & metadata for instant zero-latency match)
       const targetIds = accessibleDocuments.map(doc => doc._id.toString());
+      const allowedIdSet = new Set(targetIds);
+      const docById = new Map(accessibleDocuments.map(doc => [doc._id.toString(), doc]));
+
+      // P2: send only document IDs and index hashes (no full document content)
       const candidateList = accessibleDocuments.map(doc => ({
         id: doc._id.toString(),
         documentId: doc._id.toString(),
-        title: doc.title,
-        content: doc.content || '',
-        department: doc.department || '',
-        classification: doc.classification || 'internal',
-        tags: doc.tags || []
+        indexHash: this.computeIndexHash(doc)
       }));
 
       const response = await aiClient.post(
@@ -156,16 +172,47 @@ class RAGService {
         }
       );
 
-      // Process retrieved documents
-      const retrievedDocuments = await this.processRetrievedDocuments(
-        response.data.documents,
-        userId
+      // P3: trigger background indexing for any documents AI service flagged as needsIndexing
+      const needsIndexing = Array.isArray(response.data?.needsIndexing) ? response.data.needsIndexing : [];
+      if (needsIndexing.length > 0) {
+        const docsToIndex = needsIndexing
+          .filter(id => allowedIdSet.has(String(id)))
+          .map(id => docById.get(String(id)))
+          .filter(Boolean);
+        if (docsToIndex.length > 0) {
+          setImmediate(async () => {
+            for (const doc of docsToIndex) {
+              try {
+                await this.addDocument(doc);
+                await Document.updateOne(
+                  { _id: doc._id },
+                  { $set: { indexStatus: 'indexed', indexError: null, indexedAt: new Date() } }
+                ).catch(() => {});
+              } catch (err) {
+                logger.warn(`Background re-index failed for ${doc._id}: ${err.message}`);
+              }
+            }
+          });
+        }
+      }
+
+      // Recheck returned IDs strictly against allowedIdSet
+      const safeRawDocs = (response.data?.documents || []).filter(
+        d => allowedIdSet.has(String(d.documentId || d.document_id || ''))
       );
+
+      // Process retrieved chunks (batch load metadata; keep chunk content for LLM)
+      let retrievedDocuments = await this.processRetrievedDocuments(safeRawDocs, userId);
+
+      // P2: if Pinecone returned nothing, fall back to MongoDB text index with access filter
+      if (retrievedDocuments.length === 0) {
+        retrievedDocuments = await this.mongoTextFallback(query, targetIds, maxResults);
+      }
 
       return {
         documents: retrievedDocuments,
         totalRetrieved: retrievedDocuments.length,
-        retrievalTime: response.data.retrievalTime
+        retrievalTime: response.data?.retrievalTime
       };
     } catch (error) {
       logger.error('Retrieve relevant documents error:', error);
@@ -173,12 +220,41 @@ class RAGService {
     }
   }
 
+  async mongoTextFallback(query, allowedIds, maxResults = 5) {
+    try {
+      const docs = await Document.find({
+        _id: { $in: allowedIds },
+        status: 'published',
+        $text: { $search: query }
+      })
+        .select('_id title content classification department tags owner vectorId metadata')
+        .populate('owner', 'username fullName')
+        .limit(maxResults)
+        .lean();
+
+      return docs.map(d => ({
+        _id: d._id,
+        title: d.title,
+        content: (d.content || '').slice(0, 1600),
+        classification: d.classification,
+        department: d.department,
+        tags: d.tags,
+        relevanceScore: 0.5,
+        owner: d.owner,
+        vectorId: d.vectorId,
+        metadata: d.metadata
+      }));
+    } catch (err) {
+      logger.warn('Mongo text fallback failed:', err.message);
+      return [];
+    }
+  }
+
   /**
-   * Get accessible documents for user
+   * Get accessible documents for user (unified accessPolicy)
    */
   async getAccessibleDocuments(userId) {
     try {
-      // Get user's role and clearance
       const user = await require('../models/User').findById(userId)
         .populate('role')
         .select('department securityClearance role');
@@ -187,51 +263,20 @@ class RAGService {
         return [];
       }
 
-      const clearanceLevels = ['public', 'internal', 'confidential', 'restricted'];
-      const userClearanceIndex = clearanceLevels.indexOf(user.securityClearance);
+      const aclDocumentIds = accessPolicy.isAdmin(user)
+        ? []
+        : await accessPolicy.getActiveAclDocumentIds(userId);
+      const accessFilter = accessPolicy.buildAccessFilter(user, aclDocumentIds);
 
-      // Build filter based on user's access
-      let filter = {
+      const filter = {
         status: 'published',
-        $or: [
-          { owner: userId },                 // Owned documents
-          { classification: 'public' }       // Public documents
-        ]
+        ...accessFilter
       };
 
-      // Add department-based access
-      if (user.department) {
-        filter.$or.push({
-          department: user.department,
-          classification: { $in: ['internal', 'public'] }
-        });
-      }
-
-      // Add clearance-based access
-      const allowedClassifications = clearanceLevels.slice(0, userClearanceIndex + 1);
-      filter.$or.push({
-        classification: { $in: allowedClassifications },
-        department: user.department
-      });
-
-      // Add ACL-based access
-      const aclDocumentIds = await DocumentACL.find({
-        user: userId,
-        isActive: true,
-        $or: [
-          { expiresAt: { $gt: new Date() } },
-          { expiresAt: null }
-        ]
-      }).distinct('document');
-
-      if (aclDocumentIds.length > 0) {
-        filter.$or.push({ _id: { $in: aclDocumentIds } });
-      }
-
-      // Get documents — always include content so RAG has something to search
       const documents = await Document.find(filter)
-        .select('_id title content vectorId encryptedEmbedding embeddingKeyId classification department tags')
-        .limit(1000);
+        .select('_id title content classification department tags')
+        .limit(1000)
+        .lean();
 
       return documents;
     } catch (error) {
@@ -241,41 +286,47 @@ class RAGService {
   }
 
   /**
-   * Process retrieved documents
+   * Process retrieved chunks with a single batched Mongo query
    */
   async processRetrievedDocuments(retrievedDocs, userId) {
     try {
       const processedDocs = [];
 
-      if (!retrievedDocs || !Array.isArray(retrievedDocs)) {
+      if (!retrievedDocs || !Array.isArray(retrievedDocs) || retrievedDocs.length === 0) {
         return processedDocs;
       }
 
-      for (const doc of retrievedDocs) {
-        // Get full document from database (include content)
-        const fullDoc = await Document.findById(doc.documentId)
-          .populate('owner', 'username fullName')
-          .select('-encryptedContent -encryptedEmbedding');
+      const uniqueIds = [...new Set(retrievedDocs.map(d => String(d.documentId || d.document_id || '')).filter(Boolean))];
+      const fullDocs = await Document.find({ _id: { $in: uniqueIds } })
+        .populate('owner', 'username fullName')
+        .select('_id title classification department tags owner vectorId metadata content')
+        .lean();
 
-        if (fullDoc) {
-          processedDocs.push({
-            _id: fullDoc._id,
-            title: fullDoc.title,
-            content: fullDoc.content,        // ✅ FIX: include content for generation
-            classification: fullDoc.classification,
-            department: fullDoc.department,
-            tags: fullDoc.tags,
-            relevanceScore: doc.score || doc.relevanceScore,
-            owner: fullDoc.owner,
-            vectorId: fullDoc.vectorId,
-            metadata: fullDoc.metadata
-          });
-        }
+      const docMap = new Map(fullDocs.map(d => [d._id.toString(), d]));
+
+      for (const chunk of retrievedDocs) {
+        const docId = String(chunk.documentId || chunk.document_id || '');
+        const fullDoc = docMap.get(docId);
+        if (!fullDoc) continue;
+
+        // P8: pass the matched chunk text (not the whole document) to the LLM
+        const chunkText = chunk.content || chunk.snippet || fullDoc.content || '';
+        processedDocs.push({
+          _id: fullDoc._id,
+          title: fullDoc.title,
+          content: chunkText,
+          chunkIndex: chunk.chunkIndex ?? 0,
+          classification: fullDoc.classification,
+          department: fullDoc.department,
+          tags: fullDoc.tags,
+          relevanceScore: chunk.score || chunk.relevanceScore || 0.5,
+          owner: fullDoc.owner,
+          vectorId: fullDoc.vectorId,
+          metadata: fullDoc.metadata
+        });
       }
 
-      // Sort by relevance score
       processedDocs.sort((a, b) => (b.relevanceScore || 0) - (a.relevanceScore || 0));
-
       return processedDocs;
     } catch (error) {
       logger.error('Process retrieved documents error:', error);

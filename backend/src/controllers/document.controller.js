@@ -16,6 +16,7 @@ const path = require('path');
 const csv = require('csv-parser');
 const aiClient = require('../utils/aiClient');
 const mammoth = require('mammoth');
+const accessPolicy = require('../utils/accessPolicy');
 const pdfParse = require('pdf-parse');
 
 /**
@@ -691,52 +692,28 @@ class DocumentController {
         filter.tags = { $in: Array.isArray(tags) ? tags : tags.split(',') };
       }
 
+      const andClauses = [];
+
       if (search) {
-        filter.$or = [
-          { title: { $regex: search, $options: 'i' } },
-          { 'metadata.description': { $regex: search, $options: 'i' } }
-        ];
-      }
-
-      // Access control
-      if (req.user.role.name !== 'admin') {
-        const accessFilter = {
+        andClauses.push({
           $or: [
-            { owner: req.user._id },
-            {
-              $and: [
-                { department: req.user.department },
-                { classification: { $in: ['public', 'internal'] } }
-              ]
-            },
-            { classification: 'public' }
+            { title: { $regex: search, $options: 'i' } },
+            { 'metadata.description': { $regex: search, $options: 'i' } }
           ]
-        };
-
-        if (filter.$or) {
-          filter.$and = [{ $or: filter.$or }, accessFilter];
-          delete filter.$or;
-        } else {
-          Object.assign(filter, accessFilter);
-        }
+        });
       }
 
-      // ACL access
-      const aclDocumentIds = await DocumentACL.find({
-        user: req.user._id,
-        isActive: true,
-        $or: [
-          { expiresAt: { $gt: new Date() } },
-          { expiresAt: null }
-        ]
-      }).distinct('document');
+      // Access control (unified policy; admin gets {})
+      if (!accessPolicy.isAdmin(req.user)) {
+        const aclDocumentIds = await accessPolicy.getActiveAclDocumentIds(req.user._id);
+        const accessFilter = accessPolicy.buildAccessFilter(req.user, aclDocumentIds);
+        andClauses.push(accessFilter);
+      }
 
-      if (aclDocumentIds.length > 0) {
-        if (filter.$or) {
-          filter.$or.push({ _id: { $in: aclDocumentIds } });
-        } else {
-          filter.$or = [{ _id: { $in: aclDocumentIds } }];
-        }
+      if (andClauses.length === 1) {
+        Object.assign(filter, andClauses[0]);
+      } else if (andClauses.length > 1) {
+        filter.$and = andClauses;
       }
 
       const sort = {};
@@ -747,7 +724,7 @@ class DocumentController {
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
         .populate('owner', 'username fullName email')
-        .select('-encryptedContent -encryptedEmbedding')
+        .select('-content -encryptedContent -encryptedEmbedding')
         .lean();
 
       const total = await Document.countDocuments(filter);

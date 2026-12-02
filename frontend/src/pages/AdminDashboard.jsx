@@ -42,7 +42,7 @@ import {
     Refresh as RefreshIcon,
     Add as AddIcon
 } from '@mui/icons-material';
-import AuditDashboard from '../components/admin/AuditDashboard';
+const AuditDashboard = React.lazy(() => import('../components/admin/AuditDashboard'));
 import UserManagement from '../components/admin/UserManagement';
 import RoleManagement from '../components/admin/RoleManagement';
 import Settings from './Settings';
@@ -391,7 +391,9 @@ const AdminDashboard = () => {
                 )}
 
                 {activeTab === 1 && hasPermission('audit:view') && (
-                    <AuditDashboard />
+                    <React.Suspense fallback={<CircularProgress size={24} />}>
+                        <AuditDashboard />
+                    </React.Suspense>
                 )}
 
                 {activeTab === 2 && hasPermission('user:manage') && (

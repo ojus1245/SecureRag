@@ -106,24 +106,34 @@ class ChatController {
         }, req.user._id.toString());
       }
 
-      // Safety check
-      let safetyCheck;
-      try {
-        const aiServiceUrl = config.aiService.url;
-        const safetyResponse = await aiClient.post(
-          `${aiServiceUrl}/safety/check`,
-          { text: query },
-          { timeout: 10000 }
-        );
-        safetyCheck = {
-          safe: safetyResponse.data.safe !== false,
-          reason: safetyResponse.data.reason,
-          score: safetyResponse.data.score
-        };
-      } catch (safetyError) {
-        logger.warn('AI safety check unavailable during query, using local rules');
-        safetyCheck = runLocalSafetyCheck(query);
-      }
+      // P6: Run safety check and document retrieval in parallel; discard retrieval if unsafe
+      const safetyPromise = (async () => {
+        try {
+          const aiServiceUrl = config.aiService.url;
+          const safetyResponse = await aiClient.post(
+            `${aiServiceUrl}/safety/check`,
+            { text: query },
+            { timeout: 10000 }
+          );
+          return {
+            safe: safetyResponse.data.safe !== false,
+            reason: safetyResponse.data.reason,
+            score: safetyResponse.data.score
+          };
+        } catch (safetyError) {
+          logger.warn('AI safety check unavailable during query, using local rules');
+          return runLocalSafetyCheck(query);
+        }
+      })();
+
+      const retrievalPromise = ragService
+        .retrieveRelevantDocuments(query, req.user._id, maxResults, targetDocId)
+        .catch((retrievalError) => {
+          logger.warn('Document retrieval had issues, falling back to general AI generation:', retrievalError.message);
+          return { documents: [] };
+        });
+
+      const [safetyCheck, retrievalResult] = await Promise.all([safetyPromise, retrievalPromise]);
 
       if (req.app.broadcastToChannel) {
         req.app.broadcastToChannel(`conversation:${activeConversationId}`, {
@@ -156,20 +166,6 @@ class ChatController {
           message: 'Query contains content that violates safety policies',
           reason: safetyCheck.reason
         });
-      }
-
-      // Retrieve documents
-      let retrievalResult = { documents: [] };
-      try {
-        retrievalResult = await ragService.retrieveRelevantDocuments(
-          query,
-          req.user._id,
-          maxResults,
-          targetDocId
-        );
-      } catch (retrievalError) {
-        logger.warn('Document retrieval had issues, falling back to general AI generation:', retrievalError.message);
-        retrievalResult = { documents: [] };
       }
 
       const docs = (retrievalResult && retrievalResult.documents) ? retrievalResult.documents : [];
@@ -347,19 +343,23 @@ class ChatController {
    */
   async listConversations(req, res) {
     try {
-      const { page = 1, limit = 20 } = req.query;
+      const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limitNum = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
 
-      const conversations = await Conversation.find({
+      const baseQuery = {
         userId: req.user._id,
         isActive: { $ne: false }
-      })
-        .sort({ updatedAt: -1 })
-        .limit(parseInt(limit));
+      };
 
-      const total = await Conversation.countDocuments({
-        userId: req.user._id,
-        isActive: { $ne: false }
-      });
+      const [conversations, total] = await Promise.all([
+        Conversation.find(baseQuery)
+          .sort({ updatedAt: -1 })
+          .skip((pageNum - 1) * limitNum)
+          .limit(limitNum)
+          .select({ id: 1, title: 1, createdAt: 1, updatedAt: 1, messages: { $slice: -1 } })
+          .lean(),
+        Conversation.countDocuments(baseQuery)
+      ]);
 
       res.status(200).json({
         success: true,
@@ -368,7 +368,7 @@ class ChatController {
             id: c.id,
             _id: c._id,
             title: c.title,
-            messageCount: (c.messages || []).length,
+            messages: c.messages || [],
             lastMessage: c.messages && c.messages.length > 0
               ? c.messages[c.messages.length - 1].content?.slice(0, 100)
               : null,
@@ -376,10 +376,10 @@ class ChatController {
             updatedAt: c.updatedAt
           })),
           pagination: {
-            page: parseInt(page),
-            limit: parseInt(limit),
+            page: pageNum,
+            limit: limitNum,
             total,
-            pages: Math.ceil(total / parseInt(limit)) || 1
+            pages: Math.ceil(total / limitNum) || 1
           }
         }
       });

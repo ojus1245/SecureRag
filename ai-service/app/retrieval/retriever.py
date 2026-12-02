@@ -114,59 +114,70 @@ class DocumentRetriever:
         try:
             start_time = datetime.now()
 
-            # If candidates were provided in the request, register them into the vector store
-            if candidates_override:
+            # Compute which candidates still need background indexing without blocking chat
+            needs_indexing: List[str] = []
+            store = getattr(self, "chroma_store", None)
+            if candidates_override and store and getattr(store, "enabled", False):
+                cand_ids = [
+                    str(c.get("id") or c.get("documentId") or "")
+                    for c in candidates_override
+                    if (c.get("id") or c.get("documentId"))
+                ]
+                if cand_ids:
+                    store.load_index_state(cand_ids)
                 for c in candidates_override:
                     cid = str(c.get("id") or c.get("documentId") or "")
-                    if cid:
-                        self.vector_store[cid] = {
-                            "documentId": cid,
-                            "content": c.get("content", ""),
-                            "metadata": {
-                                "title": c.get("title", ""),
-                                "department": c.get("department", ""),
-                                "classification": c.get("classification", ""),
-                                "tags": c.get("tags", [])
-                            }
+                    if not cid:
+                        continue
+                    idx_hash = c.get("indexHash")
+                    if idx_hash:
+                        if not store.is_hash_indexed(cid, idx_hash):
+                            needs_indexing.append(cid)
+                    else:
+                        # Legacy candidate payload with content
+                        meta = {
+                            "title": c.get("title", ""),
+                            "department": c.get("department", ""),
+                            "classification": c.get("classification", ""),
+                            "tags": c.get("tags", []),
                         }
-
-            index_complete, index_changed = await self._index_candidates(candidates_override or [])
-            if index_changed:
-                self.cache.clear()
+                        if (c.get("content") or "").strip():
+                            self.vector_store[cid] = {
+                                "documentId": cid,
+                                "content": c.get("content", ""),
+                                "metadata": meta,
+                            }
+                            if not store.is_indexed(cid, c.get("content", ""), meta):
+                                needs_indexing.append(cid)
 
             # Check cache
             cache_key = self._get_cache_key(query, document_ids, top_k)
             cached_result = self._get_from_cache(cache_key)
             if cached_result:
+                cached_result["needsIndexing"] = needs_indexing
                 return cached_result
 
-            # 1. Try high-precision ChromaDB vector search across chunks
+            # 1. Try high-precision Pinecone vector search across chunks (multiple chunks per doc allowed)
             chroma_chunks = []
-            # While candidates are still unindexed, vector search would silently hide them,
-            # so use keyword scoring (which sees every candidate) instead.
             try:
                 dept_filter = filters.get("department") if filters else None
                 class_filter = filters.get("classification") if filters else None
-                if index_complete:
-                    chroma_chunks = await self.chroma_store.query_chunks(
+                if store and getattr(store, "enabled", False):
+                    chroma_chunks = await store.query_chunks(
                         query=query,
-                        n_results=top_k * 2,
+                        n_results=max(top_k * 2, 10),
                         allowed_document_ids=document_ids,
                         department=dept_filter,
-                        classification=class_filter
+                        classification=class_filter,
                     )
             except Exception as ce:
-                logger.warning(f"ChromaDB search failed, will use fallback: {ce}")
+                logger.warning(f"Pinecone search failed, will use fallback: {ce}")
 
-            # If Chroma returned matches, construct document responses
             if chroma_chunks:
-                # Group/rank documents based on highest scoring chunks
                 top_documents = []
-                seen_doc_ids = set()
-                for chunk in chroma_chunks:
+                for chunk in chroma_chunks[:top_k]:
                     doc_id = chunk.get("documentId")
-                    if doc_id and doc_id not in seen_doc_ids:
-                        seen_doc_ids.add(doc_id)
+                    if doc_id:
                         top_documents.append({
                             "documentId": doc_id,
                             "document_id": doc_id,
@@ -178,15 +189,14 @@ class DocumentRetriever:
                             "snippet": chunk.get("snippet", ""),
                             "content": chunk.get("content", ""),
                             "chunkIndex": chunk.get("chunkIndex", 0),
-                            "metadata": chunk.get("metadata", {})
+                            "metadata": chunk.get("metadata", {}),
                         })
-                    if len(top_documents) >= top_k:
-                        break
 
                 result = {
                     "success": True,
                     "query": query,
                     "documents": top_documents,
+                    "needsIndexing": needs_indexing,
                     "total_candidates": len(chroma_chunks),
                     "total_retrieved": len(top_documents),
                     "retrieval_time": (datetime.now() - start_time).total_seconds(),
@@ -194,17 +204,18 @@ class DocumentRetriever:
                     "reranking": None,
                     "timestamp": datetime.now().isoformat(),
                     "error": None,
-                    "message": None
+                    "message": None,
                 }
-                # Pinecone is eventually consistent: don't cache right after writing to it
-                if not index_changed:
+                if not needs_indexing:
                     self._add_to_cache(cache_key, result)
                 return result
 
-            # 2. Fallback to keyword matching if Chroma was empty
+            # 2. Fallback to keyword matching if Pinecone returned no chunks
             candidates = await self._get_candidates(document_ids, filters)
             if not candidates:
-                return self._empty_result(query, "No candidate documents found")
+                empty = self._empty_result(query, "No candidate documents found")
+                empty["needsIndexing"] = needs_indexing
+                return empty
 
             scored_documents = self._keyword_score_documents(query, candidates)
             scored_documents.sort(key=lambda d: d.get("score", 0), reverse=True)

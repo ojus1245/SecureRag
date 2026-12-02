@@ -41,7 +41,7 @@ import {
     Description as DescriptionIcon,
     Chat as ChatIcon
 } from '@mui/icons-material';
-import AuditDashboard from '../components/admin/AuditDashboard';
+const AuditDashboard = React.lazy(() => import('../components/admin/AuditDashboard'));
 import AuditTable from '../components/admin/AuditTable';
 import { auditService } from '../services/auditService';
 import { formatDate, formatTime, formatDuration } from '../utils/helpers';
@@ -244,10 +244,12 @@ const AuditLogs = () => {
             {/* Tab Content */}
             <Box>
                 {activeTab === 0 && (
-                    <AuditDashboard
-                        onViewLogs={() => setActiveTab(1)}
-                        onExport={handleExport}
-                    />
+                    <React.Suspense fallback={<CircularProgress size={24} />}>
+                        <AuditDashboard
+                            onViewLogs={() => setActiveTab(1)}
+                            onExport={handleExport}
+                        />
+                    </React.Suspense>
                 )}
 
                 {activeTab === 1 && (

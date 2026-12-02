@@ -244,6 +244,9 @@ class PineconeVectorStore:
     def is_indexed(self, document_id: str, content: str, metadata: Dict[str, Any]) -> bool:
         return self._indexed.get(document_id) == self.content_hash(content, metadata)
 
+    def is_hash_indexed(self, document_id: str, index_hash: str) -> bool:
+        return bool(index_hash) and self._indexed.get(str(document_id)) == index_hash
+
     async def add_document(self, document_id: str, content: str, metadata: Dict[str, Any]) -> int:
         """
         Chunks the document content, generates embeddings, encrypts vectors & text,

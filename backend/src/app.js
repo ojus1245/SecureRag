@@ -11,6 +11,7 @@ const config = require('./config/config');
 const logger = require('./utils/logger');
 const { errorHandler, notFoundHandler } = require('./utils/errorHandler');
 const { auditLogger } = require('./middleware/auditLogger');
+const aiClient = require('./utils/aiClient');
 
 // Import routes
 const authRoutes = require('./routes/auth.routes');
@@ -138,6 +139,24 @@ app.get('/health', async (req, res) => {
   }
 
   res.status(healthStatus.status === 'OK' ? 200 : 503).json(healthStatus);
+});
+
+/**
+ * Throttled Warm-up Endpoint (P5) — pings AI /health at most once per 60s
+ */
+let lastWarmupAt = 0;
+app.get(`${config.apiPrefix}/warmup`, async (req, res) => {
+  const now = Date.now();
+  if (now - lastWarmupAt < 60000) {
+    return res.status(200).json({ ok: true, throttled: true });
+  }
+  lastWarmupAt = now;
+  try {
+    await aiClient.get(`${config.aiService.url}/health`, { timeout: 5000 });
+    return res.status(200).json({ ok: true, ai: 'warm' });
+  } catch {
+    return res.status(200).json({ ok: true, ai: 'waking' });
+  }
 });
 
 /**
