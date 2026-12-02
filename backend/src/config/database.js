@@ -169,32 +169,66 @@ class DatabaseManager {
   }
 
   /**
-   * Create the first administrator from ADMIN_EMAIL / ADMIN_PASSWORD (only if no admin exists)
+   * Create the first real administrator from ADMIN_EMAIL / ADMIN_PASSWORD (ignoring demo admin@securerag.com),
+   * and in production deactivate the demo admin once another active admin exists.
    */
   async seedAdminFromEnv(User, Role) {
+    const DEMO_ADMIN_EMAIL = 'admin@securerag.com';
     const email = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
     const password = process.env.ADMIN_PASSWORD || '';
-    if (!email || !password) return;
 
     const adminRole = await Role.findOne({ name: 'admin' });
-    if (!adminRole || await User.exists({ role: adminRole._id })) return;
+    if (!adminRole) return;
 
-    if (password.length < 12) {
-      logger.warn('ADMIN_PASSWORD must be at least 12 characters; first admin was not created');
-      return;
+    const hasRealAdmin = await User.exists({
+      role: adminRole._id,
+      isActive: true,
+      email: { $ne: DEMO_ADMIN_EMAIL }
+    });
+
+    if (!hasRealAdmin && email && password) {
+      if (password.length < 12) {
+        logger.warn('ADMIN_PASSWORD must be at least 12 characters; first admin was not created');
+      } else {
+        const existingByEmail = await User.findOne({ email });
+        if (!existingByEmail) {
+          let username = (process.env.ADMIN_USERNAME || '').trim();
+          if (!username) {
+            const adminUsernameTaken = await User.exists({ username: 'admin' });
+            username = adminUsernameTaken ? 'admin_owner' : 'admin';
+          }
+          await new User({
+            username,
+            email,
+            password,
+            fullName: 'System Administrator',
+            department: 'Security & Compliance',
+            securityClearance: 'restricted',
+            role: adminRole._id,
+            isActive: true
+          }).save();
+          logger.info(`First administrator created: ${email}`);
+        }
+      }
     }
 
-    await new User({
-      username: (process.env.ADMIN_USERNAME || 'admin').trim(),
-      email,
-      password,
-      fullName: 'System Administrator',
-      department: 'Security & Compliance',
-      securityClearance: 'restricted',
-      role: adminRole._id,
-      isActive: true
-    }).save();
-    logger.info(`First administrator created: ${email}`);
+    // Never leave zero active admins: only deactivate demo admin in production when another active admin exists
+    if (process.env.NODE_ENV === 'production' && email !== DEMO_ADMIN_EMAIL) {
+      const otherActiveAdminExists = await User.exists({
+        role: adminRole._id,
+        isActive: true,
+        email: { $ne: DEMO_ADMIN_EMAIL }
+      });
+      if (otherActiveAdminExists) {
+        const res = await User.updateOne(
+          { email: DEMO_ADMIN_EMAIL, isActive: true },
+          { $set: { isActive: false }, $inc: { tokenVersion: 1 } }
+        );
+        if (res.modifiedCount > 0) {
+          logger.info('Deactivated demo admin account in production');
+        }
+      }
+    }
   }
 
   /**
@@ -212,6 +246,8 @@ class DatabaseManager {
       if (process.env.SEED_DEMO_USERS !== 'true') {
         return;
       }
+
+      const isProd = process.env.NODE_ENV === 'production';
 
       const defaultAccounts = [
         {
@@ -262,6 +298,9 @@ class DatabaseManager {
       ];
 
       for (const account of defaultAccounts) {
+        if (isProd && account.email === 'admin@securerag.com') {
+          continue;
+        }
         const role = await Role.findOne({ name: account.roleName });
         if (!role) {
           logger.warn(`Role ${account.roleName} not found during user seeding`);

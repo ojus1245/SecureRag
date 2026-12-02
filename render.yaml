@@ -4,7 +4,7 @@
 # ============================================
 services:
   # --------------------------------------------
-  # 1. AI Microservice (FastAPI + ChromaDB)
+  # 1. AI Microservice (FastAPI + Pinecone)
   # --------------------------------------------
   - type: web
     name: securerag-ai-service
@@ -12,10 +12,13 @@ services:
     rootDir: ai-service
     plan: free
     region: oregon
+    autoDeployTrigger: checksPass
     buildCommand: "pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir -r requirement.txt"
     startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1"
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.1
       - key: PORT
         value: 10000
       - key: HOST
@@ -34,6 +37,8 @@ services:
         sync: false # Set in Render Dashboard
       - key: PINECONE_INDEX_NAME
         value: securerag-index
+      - key: PINECONE_NAMESPACE
+        value: prod
       - key: PINECONE_CLOUD
         value: aws
       - key: PINECONE_REGION
@@ -56,10 +61,13 @@ services:
     rootDir: backend
     plan: free
     region: oregon
-    buildCommand: "npm install --omit=dev"
+    autoDeployTrigger: checksPass
+    buildCommand: "npm ci --omit=dev"
     startCommand: "node src/server.js"
     healthCheckPath: /health
     envVars:
+      - key: NODE_VERSION
+        value: 24.14.0
       - key: NODE_ENV
         value: production
       - key: PORT
@@ -69,9 +77,13 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_EMAIL
-        sync: false # First administrator; created only if no admin exists
+        sync: false # First administrator; created only if no real admin exists
+      - key: ADMIN_USERNAME
+        sync: false # Administrator username (avoid 'admin' collision)
       - key: ADMIN_PASSWORD
         sync: false # 12+ characters
+      - key: SEED_DEMO_USERS
+        value: "false"
       - key: JWT_EXPIRES_IN
         value: 7d
       - key: AI_SERVICE_URL
@@ -85,7 +97,7 @@ services:
           name: securerag-ai-service
           envVarKey: AI_SERVICE_API_KEY
       - key: CORS_ORIGIN
-        value: "*" # Or your frontend onrender.com URL
+        value: "https://securerag-frontend.onrender.com"
 
   # --------------------------------------------
   # 3. Frontend Web App (React / Vite Static Site)
@@ -94,13 +106,16 @@ services:
     name: securerag-frontend
     runtime: static
     rootDir: frontend
-    buildCommand: "npm install --ignore-scripts && npm run build"
+    autoDeployTrigger: checksPass
+    buildCommand: "npm ci --ignore-scripts && npm run build"
     staticPublishPath: dist
     routes:
       - type: rewrite
         source: /*
         destination: /index.html
     envVars:
+      - key: NODE_VERSION
+        value: 24.14.0
       - key: VITE_API_URL
         fromService:
           type: web

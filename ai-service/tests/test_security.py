@@ -100,3 +100,49 @@ def test_httpx_request_urls_are_not_logged_at_info():
     import app.main  # noqa: F401  (configures logging on import)
 
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_pinecone_namespace_isolation(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.retrieval.pinecone_store import PineconeVectorStore
+
+    calls = []
+
+    class FakeIndex:
+        def fetch(self, ids, namespace=None):
+            calls.append(("fetch", namespace))
+            return SimpleNamespace(vectors={})
+
+        def list(self, prefix=None, namespace=None):
+            calls.append(("list", namespace))
+            return [["doc1_chunk_0"]]
+
+        def delete(self, ids, namespace=None):
+            calls.append(("delete", namespace))
+
+        def upsert(self, vectors, namespace=None):
+            calls.append(("upsert", namespace))
+
+        def query(self, vector, top_k, filter=None, include_metadata=True, namespace=None):
+            calls.append(("query", namespace))
+            return {"matches": []}
+
+    class FakeEmbedder:
+        async def embed_batch(self, texts):
+            return [[0.1] * 384 for _ in texts]
+
+        async def embed_text(self, text):
+            return [0.1] * 384
+
+    store = PineconeVectorStore(embedder=FakeEmbedder(), namespace="prod")
+    store.enabled = True
+    store.index = FakeIndex()
+
+    store.load_index_state(["doc1"])
+    asyncio.run(store.add_document("doc1", "hello world", {"title": "T"}))
+    asyncio.run(store.query_chunks("hello", n_results=3))
+
+    assert calls, "Expected Pinecone index methods to be called"
+    assert all(ns == "prod" for _, ns in calls)
+    assert {op for op, _ in calls} == {"fetch", "list", "delete", "upsert", "query"}

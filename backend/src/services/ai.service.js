@@ -1,4 +1,5 @@
 const aiClient = require('../utils/aiClient');
+const { runLocalSafetyCheck } = require('../utils/safetyFallback');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { logAuditEvent, logSecurityEvent } = require('../middleware/auditLogger');
@@ -28,13 +29,8 @@ class AIService {
         categories: response.data.categories || []
       };
     } catch (error) {
-      logger.error('Safety check error:', error);
-      return {
-        safe: false,
-        score: 0,
-        reason: 'Safety check service unavailable',
-        categories: ['service_unavailable']
-      };
+      logger.error('Safety check error, using local fallback rules:', error.message);
+      return runLocalSafetyCheck(query);
     }
   }
 

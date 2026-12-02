@@ -79,15 +79,6 @@ class DocumentController {
       }
       if (typeof metadata !== 'object' || Array.isArray(metadata)) metadata = {};
 
-      // Debug log
-      console.log('=== Upload Request ===');
-      console.log('Title:', title);
-      console.log('Content length:', content?.length);
-      console.log('Department:', department);
-      console.log('Classification:', classification);
-      console.log('Tags:', tags);
-      console.log('Metadata keys:', Object.keys(metadata));
-
       // If content is empty but a file was uploaded, extract text from file
       if (req.file) {
         try {

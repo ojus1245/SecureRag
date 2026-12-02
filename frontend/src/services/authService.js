@@ -283,6 +283,8 @@ class AuthService {
     sessionStorage.setItem('token', accessToken);
     sessionStorage.setItem('accessToken', accessToken);
     sessionStorage.setItem('refreshToken', refreshToken);
+
+    eventBus.emit('auth:token', accessToken);
   }
 
   /**

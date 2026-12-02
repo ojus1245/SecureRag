@@ -337,11 +337,101 @@ describe('websocket', () => {
     expect(await waitFor(() => b.received.some((m) => m.type === 'subscribed'))).toBe(true);
 
     app.broadcastToChannel('conversation:c1', { type: 'retrieval_status' }, users.analyst._id.toString());
-    expect(await waitFor(() => a.received.some((m) => m.type === 'retrieval_status'))).toBe(true);
+    expect(await waitFor(() => a.received.some((m) => m.type === 'retrieval_status' && m.channel === 'conversation:c1'))).toBe(true);
     await new Promise((r) => setTimeout(r, 150));
     expect(b.received.some((m) => m.type === 'retrieval_status')).toBe(false);
 
     a.close();
     b.close();
+  });
+});
+
+describe('phase 1 hardening', () => {
+  const databaseManager = require('../src/config/database');
+  const { runLocalSafetyCheck } = require('../src/utils/safetyFallback');
+
+  test('admin takeover creates real admin, deactivates demo admin in prod, and never leaves zero admins', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevEmail = process.env.ADMIN_EMAIL;
+    const prevPass = process.env.ADMIN_PASSWORD;
+    const prevUser = process.env.ADMIN_USERNAME;
+    const prevAdminActive = users.admin.isActive;
+    try {
+      // Temporarily mark the fixture admin inactive so we can test demo-admin takeover in isolation
+      await User.updateOne({ _id: users.admin._id }, { $set: { isActive: false } });
+
+      // Seed demo admin
+      const demoAdmin = await new User({
+        username: 'demo_admin_seed',
+        email: 'admin@securerag.com',
+        password: 'Admin@123456',
+        fullName: 'Demo Admin',
+        department: 'Security & Compliance',
+        securityClearance: 'restricted',
+        role: roles.admin._id,
+        isActive: true
+      }).save();
+
+      // Without another active admin in production, demo admin must NOT be deactivated ("never leaves zero admins")
+      process.env.NODE_ENV = 'production';
+      delete process.env.ADMIN_EMAIL;
+      delete process.env.ADMIN_PASSWORD;
+      await databaseManager.seedAdminFromEnv(User, Role);
+      expect((await User.findById(demoAdmin._id)).isActive).toBe(true);
+
+      // Now configure real admin -> must be created even though demo admin exists, and demo admin deactivated
+      process.env.ADMIN_EMAIL = 'owner@company.com';
+      process.env.ADMIN_PASSWORD = 'StrongOwnerPassword!123';
+      process.env.ADMIN_USERNAME = 'owner_admin';
+      await databaseManager.seedAdminFromEnv(User, Role);
+
+      const realAdmin = await User.findOne({ email: 'owner@company.com' });
+      expect(realAdmin).toBeTruthy();
+      expect(realAdmin.isActive).toBe(true);
+
+      const updatedDemo = await User.findById(demoAdmin._id);
+      expect(updatedDemo.isActive).toBe(false);
+      expect(updatedDemo.tokenVersion).toBe(demoAdmin.tokenVersion + 1);
+
+      // Cleanup extra users so other suites stay isolated
+      await User.deleteMany({ _id: { $in: [demoAdmin._id, realAdmin._id] } });
+    } finally {
+      await User.updateOne({ _id: users.admin._id }, { $set: { isActive: prevAdminActive } });
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevEmail === undefined) delete process.env.ADMIN_EMAIL; else process.env.ADMIN_EMAIL = prevEmail;
+      if (prevPass === undefined) delete process.env.ADMIN_PASSWORD; else process.env.ADMIN_PASSWORD = prevPass;
+      if (prevUser === undefined) delete process.env.ADMIN_USERNAME; else process.env.ADMIN_USERNAME = prevUser;
+    }
+  });
+
+  test('CORS allows configured origins with credentials: false and denies unknown origins', async () => {
+    const prevCors = process.env.CORS_ORIGIN;
+    try {
+      process.env.CORS_ORIGIN = 'http://localhost:3000, https://app.example.com';
+
+      const allowed = await request(app)
+        .get('/health')
+        .set('Origin', 'https://app.example.com');
+      expect(allowed.headers['access-control-allow-origin']).toBe('https://app.example.com');
+      expect(allowed.headers['access-control-allow-credentials']).toBeUndefined();
+
+      const denied = await request(app)
+        .get('/health')
+        .set('Origin', 'https://example.com');
+      expect(denied.headers['access-control-allow-origin']).toBeUndefined();
+    } finally {
+      if (prevCors === undefined) delete process.env.CORS_ORIGIN; else process.env.CORS_ORIGIN = prevCors;
+    }
+  });
+
+  test('safety fallback blocks unsafe patterns when AI service is unreachable', async () => {
+    expect(runLocalSafetyCheck('password=mysecret123').safe).toBe(false);
+    expect(runLocalSafetyCheck('What is our leave policy?').safe).toBe(true);
+
+    const res = await request(app)
+      .post('/api/chat/query')
+      .set('Authorization', `Bearer ${tokenFor(users.analyst)}`)
+      .send({ query: 'Here is my password=SuperSecret123' });
+    expect(res.status).toBe(400);
   });
 });

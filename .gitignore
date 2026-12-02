@@ -1,4 +1,3 @@
-@"
 # ============================================
 # Environment & Secrets
 # ============================================
@@ -17,7 +16,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
-package-lock.json
 yarn.lock
 .npm/
 .npmrc
@@ -225,7 +223,7 @@ config/local/
 *.crt
 *.cert
 secrets/
-\# Local vector store and temporary data
+# Local vector store and temporary data
 ai-service/vector_store.json
 body.json
 

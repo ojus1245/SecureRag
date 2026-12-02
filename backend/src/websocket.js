@@ -113,7 +113,7 @@ function attachWebSocket(server, app, { authTimeoutMs = 10000 } = {}) {
     if (!userId) return;
     const clients = subscriptions.get(`${userId}|${channel}`);
     if (clients) {
-      const payload = JSON.stringify(data);
+      const payload = JSON.stringify({ ...data, channel });
       for (const client of clients) {
         if (client.readyState === 1) { // 1 = OPEN
           client.send(payload);

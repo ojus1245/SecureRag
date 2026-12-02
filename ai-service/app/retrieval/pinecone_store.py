@@ -22,11 +22,14 @@ class PineconeVectorStore:
         index_name: Optional[str] = None,
         dimension: int = 384,
         embedder=None,
+        namespace: Optional[str] = None,
     ):
         self.api_key = os.getenv("PINECONE_API_KEY", "").strip()
         self.index_name = index_name or os.getenv("PINECONE_INDEX_NAME", "securerag-index").strip()
         self.cloud = os.getenv("PINECONE_CLOUD", "aws").strip()
         self.region = os.getenv("PINECONE_REGION", "us-east-1").strip()
+        default_ns = "prod" if is_production() else "dev"
+        self.namespace = (namespace if namespace is not None else os.getenv("PINECONE_NAMESPACE", default_ns)).strip()
         self.dimension = dimension
         self.embedder = embedder
         self.pc = None
@@ -193,7 +196,7 @@ class PineconeVectorStore:
         unknown = [d for d in document_ids if d not in self._indexed]
         for start in range(0, len(unknown), 100):
             batch = unknown[start : start + 100]
-            found = self.index.fetch(ids=[f"{d}_chunk_0" for d in batch]).vectors
+            found = self.index.fetch(ids=[f"{d}_chunk_0" for d in batch], namespace=self.namespace).vectors
             for d in batch:
                 vec = found.get(f"{d}_chunk_0")
                 self._indexed[d] = ((vec.metadata or {}).get("contentHash") or "") if vec else None
@@ -263,7 +266,7 @@ class PineconeVectorStore:
         # Upsert in batches of 100
         batch_size = 100
         for start in range(0, len(vectors), batch_size):
-            self.index.upsert(vectors=vectors[start : start + batch_size])
+            self.index.upsert(vectors=vectors[start : start + batch_size], namespace=self.namespace)
 
         self._indexed[document_id] = doc_hash
         logger.info(f"✅ Added {len(chunks)} chunks to Pinecone for doc: {document_id} ('{title}')")
@@ -271,11 +274,11 @@ class PineconeVectorStore:
 
     def _delete_chunks(self, document_id: str):
         # Delete by ID prefix: metadata-filter deletes are not supported on all serverless indexes
-        for page in self.index.list(prefix=f"{document_id}_chunk_"):
+        for page in self.index.list(prefix=f"{document_id}_chunk_", namespace=self.namespace):
             # Older SDKs yield lists of IDs; newer ones yield a page with .vectors
             ids = [v if isinstance(v, str) else v.id for v in getattr(page, "vectors", page)]
             if ids:
-                self.index.delete(ids=ids)
+                self.index.delete(ids=ids, namespace=self.namespace)
 
     def delete_document(self, document_id: str):
         """Remove all chunks associated with a document_id."""
@@ -330,6 +333,7 @@ class PineconeVectorStore:
             top_k=n_results,
             filter=where_filter,
             include_metadata=True,
+            namespace=self.namespace,
         )
 
         matched_chunks = []
@@ -360,6 +364,9 @@ class PineconeVectorStore:
             return 0
         try:
             stats = self.index.describe_index_stats()
-            return int(stats.get("total_vector_count", 0))
+            namespaces = stats.get("namespaces") or {}
+            if self.namespace in namespaces:
+                return int(namespaces[self.namespace].get("vector_count", 0))
+            return int(stats.get("total_vector_count", 0)) if not self.namespace else 0
         except Exception:
             return 0

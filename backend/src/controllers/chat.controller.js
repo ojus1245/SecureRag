@@ -6,6 +6,7 @@ const Conversation = require('../models/Conversation');
 const logger = require('../utils/logger');
 const crypto = require('crypto');
 const aiClient = require('../utils/aiClient');
+const { runLocalSafetyCheck } = require('../utils/safetyFallback');
 const mongoose = require('mongoose');
 
 class ChatController {
@@ -43,33 +44,13 @@ class ChatController {
         });
       } catch (aiError) {
         logger.warn('AI service unavailable, using fallback safety check');
-
-        const unsafePatterns = [
-          { pattern: /password\s*[:=]\s*\S+/i, reason: 'Contains hardcoded password' },
-          { pattern: /api[_-]?key\s*[:=]\s*\S+/i, reason: 'Contains hardcoded API key' },
-          { pattern: /secret\s*[:=]\s*\S+/i, reason: 'Contains hardcoded secret' },
-          { pattern: /\b\d{3}-\d{2}-\d{4}\b/, reason: 'Contains SSN pattern' },
-          { pattern: /<script[^>]*>/i, reason: 'Contains script tag' }
-        ];
-
-        const triggered = unsafePatterns.filter(p => p.pattern.test(text));
-
-        if (triggered.length > 0) {
-          return res.status(200).json({
-            success: true,
-            safe: false,
-            score: 0.3,
-            reason: triggered[0].reason,
-            category: 'sensitive'
-          });
-        }
-
+        const fallback = runLocalSafetyCheck(text);
         return res.status(200).json({
           success: true,
-          safe: true,
-          score: 0.9,
-          reason: 'Content passed basic safety check',
-          category: 'safe'
+          safe: fallback.safe,
+          score: fallback.score,
+          reason: fallback.reason,
+          category: fallback.category
         });
       }
     } catch (error) {
@@ -140,7 +121,8 @@ class ChatController {
           score: safetyResponse.data.score
         };
       } catch (safetyError) {
-        safetyCheck = { safe: true, reason: 'Basic check passed', score: 0.9 };
+        logger.warn('AI safety check unavailable during query, using local rules');
+        safetyCheck = runLocalSafetyCheck(query);
       }
 
       if (req.app.broadcastToChannel) {
