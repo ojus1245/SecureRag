@@ -6,6 +6,7 @@ import logging
 import hashlib
 import os
 import json
+import time
 from typing import Dict, Any, List, Optional, Tuple
 import numpy as np
 from datetime import datetime
@@ -33,8 +34,6 @@ class DocumentRetriever:
                 with open(persist_path, 'r', encoding='utf-8') as f:
                     self.vector_store = json.load(f)
                 logger.info(f"✅ Loaded {len(self.vector_store)} documents from {persist_path}")
-                # Sync existing legacy documents to ChromaDB if needed
-                self._sync_to_chroma()
             except Exception as e:
                 logger.warning(f"Failed to load vector store from disk: {e}")
                 self.vector_store = {}
@@ -47,22 +46,9 @@ class DocumentRetriever:
         self.reranker = DocumentReranker()
         self.cache = {}
         self.cache_size = 100
+        self.index_budget_seconds = 20
         self.default_top_k = 5
         self.similarity_threshold = 0.0
-
-    def _sync_to_chroma(self):
-        """Ensure all stored documents have their chunks in ChromaDB"""
-        try:
-            if self.chroma_store.count() == 0 and self.vector_store:
-                logger.info("Syncing legacy documents into ChromaDB chunks...")
-                for doc_id, doc in self.vector_store.items():
-                    content = doc.get("content", "")
-                    meta = doc.get("metadata", {})
-                    if content:
-                        self.chroma_store.add_document(doc_id, content, meta)
-                logger.info(f"ChromaDB synced. Total chunks: {self.chroma_store.count()}")
-        except Exception as e:
-            logger.warning(f"ChromaDB initial sync warning: {e}")
 
     def _persist_vector_store(self):
         """Save vector store to disk"""
@@ -78,6 +64,41 @@ class DocumentRetriever:
         self.embedder = embedder
         if hasattr(self, 'chroma_store') and self.chroma_store:
             self.chroma_store.set_embedder(embedder)
+
+    async def _index_candidates(self, candidates: List[Dict[str, Any]]) -> Tuple[bool, bool]:
+        """
+        Index candidates that are missing from Pinecone or have changed, within a time budget
+        so the request stays inside the backend's 60s timeout; the rest continue next query.
+        Returns (every candidate is indexed, anything was written).
+        """
+        store = self.chroma_store
+        if not candidates or not store or not store.enabled:
+            return True, False
+
+        changed = False
+        try:
+            docs = {}
+            for c in candidates:
+                cid = str(c.get("id") or c.get("documentId") or "")
+                if cid and (c.get("content") or "").strip():
+                    docs[cid] = self.vector_store[cid]
+            store.load_index_state(list(docs))
+
+            deadline = time.monotonic() + self.index_budget_seconds
+            for cid, doc in docs.items():
+                content, metadata = doc["content"], doc["metadata"]
+                if store.is_indexed(cid, content, metadata):
+                    continue
+                if time.monotonic() >= deadline:
+                    logger.info("Indexing budget used up; remaining documents continue on the next query")
+                    return False, changed
+                await store.add_document(cid, content, metadata)
+                changed = True
+                await asyncio.sleep(0)  # let health checks through
+            return True, changed
+        except Exception as e:
+            logger.error(f"Pinecone indexing failed: {e}", exc_info=True)
+            return False, changed
 
     async def retrieve(self,
                        query: str,
@@ -108,11 +129,10 @@ class DocumentRetriever:
                                 "tags": c.get("tags", [])
                             }
                         }
-                        if hasattr(self, 'chroma_store') and self.chroma_store:
-                            try:
-                                await self.chroma_store.add_document(cid, c.get("content", ""), self.vector_store[cid]["metadata"])
-                            except Exception as pe:
-                                logger.warning(f"Pinecone upsert failed for {cid}: {pe}")
+
+            index_complete, index_changed = await self._index_candidates(candidates_override or [])
+            if index_changed:
+                self.cache.clear()
 
             # Check cache
             cache_key = self._get_cache_key(query, document_ids, top_k)
@@ -122,16 +142,19 @@ class DocumentRetriever:
 
             # 1. Try high-precision ChromaDB vector search across chunks
             chroma_chunks = []
+            # While candidates are still unindexed, vector search would silently hide them,
+            # so use keyword scoring (which sees every candidate) instead.
             try:
                 dept_filter = filters.get("department") if filters else None
                 class_filter = filters.get("classification") if filters else None
-                chroma_chunks = await self.chroma_store.query_chunks(
-                    query=query,
-                    n_results=top_k * 2,
-                    allowed_document_ids=document_ids,
-                    department=dept_filter,
-                    classification=class_filter
-                )
+                if index_complete:
+                    chroma_chunks = await self.chroma_store.query_chunks(
+                        query=query,
+                        n_results=top_k * 2,
+                        allowed_document_ids=document_ids,
+                        department=dept_filter,
+                        classification=class_filter
+                    )
             except Exception as ce:
                 logger.warning(f"ChromaDB search failed, will use fallback: {ce}")
 
@@ -173,7 +196,9 @@ class DocumentRetriever:
                     "error": None,
                     "message": None
                 }
-                self._add_to_cache(cache_key, result)
+                # Pinecone is eventually consistent: don't cache right after writing to it
+                if not index_changed:
+                    self._add_to_cache(cache_key, result)
                 return result
 
             # 2. Fallback to keyword matching if Chroma was empty
@@ -199,7 +224,7 @@ class DocumentRetriever:
                 "message": None
             }
 
-            self._add_to_cache(cache_key, result)
+            # Not cached: a fallback result must not mask Pinecone once it is available
             return result
 
         except Exception as e:

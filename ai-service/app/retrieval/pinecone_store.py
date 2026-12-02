@@ -30,6 +30,8 @@ class PineconeVectorStore:
         self.pc = None
         self.index = None
         self.enabled = False
+        # documentId -> hash of what is currently indexed (None = known to be missing)
+        self._indexed: Dict[str, Optional[str]] = {}
 
         # Derive distance-preserving vector encryption & metadata encryption from ENCRYPTION_KEY
         enc_secret = os.getenv("ENCRYPTION_KEY", "securerag-default-vector-key").encode("utf-8")
@@ -88,8 +90,8 @@ class PineconeVectorStore:
 
     def _get_embedder(self):
         if self.embedder is None:
-            from app.embedder.embedder import EmbeddingGenerator
-            self.embedder = EmbeddingGenerator()
+            from app.embedder.embedder import Embedder
+            self.embedder = Embedder()
         return self.embedder
 
     def _encrypt_vector(self, vec: List[float]) -> List[float]:
@@ -165,6 +167,32 @@ class PineconeVectorStore:
 
         return chunks
 
+    @staticmethod
+    def content_hash(content: str, metadata: Dict[str, Any]) -> str:
+        """Fingerprint of everything embedded or stored as metadata for a document."""
+        tags = metadata.get("tags") or []
+        tags_str = ",".join(str(t) for t in tags) if isinstance(tags, list) else str(tags)
+        parts = [content or ""]
+        parts += [str(metadata.get(k) or "") for k in ("title", "department", "classification")]
+        parts.append(tags_str)
+        return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+    def load_index_state(self, document_ids: List[str]):
+        """
+        Look up which documents are already in Pinecone. The hash lives on chunk 0, which is
+        written last, so it survives restarts and partial upserts read as "not indexed".
+        """
+        unknown = [d for d in document_ids if d not in self._indexed]
+        for start in range(0, len(unknown), 100):
+            batch = unknown[start : start + 100]
+            found = self.index.fetch(ids=[f"{d}_chunk_0" for d in batch]).vectors
+            for d in batch:
+                vec = found.get(f"{d}_chunk_0")
+                self._indexed[d] = ((vec.metadata or {}).get("contentHash") or "") if vec else None
+
+    def is_indexed(self, document_id: str, content: str, metadata: Dict[str, Any]) -> bool:
+        return self._indexed.get(document_id) == self.content_hash(content, metadata)
+
     async def add_document(self, document_id: str, content: str, metadata: Dict[str, Any]) -> int:
         """
         Chunks the document content, generates embeddings, encrypts vectors & text,
@@ -177,8 +205,7 @@ class PineconeVectorStore:
             logger.warning(f"No content provided for document {document_id}")
             return 0
 
-        self.delete_document(document_id)
-
+        document_id = str(document_id)
         chunks = self.chunk_document(content)
         if not chunks:
             return 0
@@ -215,20 +242,40 @@ class PineconeVectorStore:
                 },
             })
 
+        doc_hash = self.content_hash(content, metadata)
+        vectors[0]["metadata"]["contentHash"] = doc_hash
+
+        # Only drop the old chunks once the new embeddings are ready
+        # (best effort: a failed cleanup must not block indexing)
+        self.delete_document(document_id)
+
+        # Chunk 0 carries the hash, so write it last: an interrupted upsert gets retried
+        vectors = vectors[1:] + vectors[:1]
+
         # Upsert in batches of 100
         batch_size = 100
         for start in range(0, len(vectors), batch_size):
             self.index.upsert(vectors=vectors[start : start + batch_size])
 
+        self._indexed[document_id] = doc_hash
         logger.info(f"✅ Added {len(chunks)} chunks to Pinecone for doc: {document_id} ('{title}')")
         return len(chunks)
+
+    def _delete_chunks(self, document_id: str):
+        # Delete by ID prefix: metadata-filter deletes are not supported on all serverless indexes
+        for page in self.index.list(prefix=f"{document_id}_chunk_"):
+            # Older SDKs yield lists of IDs; newer ones yield a page with .vectors
+            ids = [v if isinstance(v, str) else v.id for v in getattr(page, "vectors", page)]
+            if ids:
+                self.index.delete(ids=ids)
 
     def delete_document(self, document_id: str):
         """Remove all chunks associated with a document_id."""
         if not self.enabled or not self.index:
             return
         try:
-            self.index.delete(filter={"documentId": {"$eq": str(document_id)}})
+            self._indexed.pop(str(document_id), None)
+            self._delete_chunks(str(document_id))
             logger.info(f"Deleted chunks for doc {document_id} from Pinecone")
         except Exception as e:
             logger.warning(f"Could not delete chunks for {document_id} from Pinecone: {e}")

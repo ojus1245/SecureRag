@@ -73,6 +73,7 @@ async def lifespan(app: FastAPI):
     encryption = AESGCMEncryption(key_manager)
     safety_classifier = SafetyClassifier()
     retriever = DocumentRetriever()
+    retriever.set_embedder(embedder)
     llm_router = LLMRouter()
     orchestrator = RAGOrchestrator(
         retriever=retriever,
@@ -263,20 +264,25 @@ async def add_rag_document(request: Dict[str, Any]):
         chunk_count = 0
         if hasattr(retriever, 'chroma_store') and retriever.chroma_store:
             try:
-                chunk_count = retriever.chroma_store.add_document(document_id, content, metadata)
+                chunk_count = await retriever.chroma_store.add_document(document_id, content, metadata)
+                retriever.cache.clear()
             except Exception as ce:
-                logger.error(f"Failed to add document to ChromaDB: {ce}")
+                logger.error(f"Failed to add document to Pinecone: {ce}", exc_info=True)
 
         logger.info(
             f"Document added to RAG: {document_id} | "
             f"Title: {metadata.get('title')} | "
-            f"Chunks in ChromaDB: {chunk_count}"
+            f"Chunks in Pinecone: {chunk_count}"
         )
         return {
             "success": True,
             "documentId": document_id,
             "vectorId": vector_id,
-            "message": "Document indexed successfully"
+            "chunkCount": chunk_count,
+            "message": (
+                "Document indexed successfully" if chunk_count
+                else "Document stored, but not indexed in Pinecone"
+            )
         }
     except HTTPException:
         raise
@@ -321,6 +327,7 @@ async def delete_rag_document(document_id: str):
         if hasattr(retriever, 'chroma_store') and retriever.chroma_store:
             try:
                 retriever.chroma_store.delete_document(document_id)
+                retriever.cache.clear()
             except Exception as ce:
                 logger.warning(f"Could not delete from ChromaDB: {ce}")
 
