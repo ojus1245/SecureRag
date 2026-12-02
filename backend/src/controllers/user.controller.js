@@ -6,6 +6,32 @@ const DocumentACL = require('../models/DocumentACL');
 const logger = require('../utils/logger');
 const { validationResult } = require('express-validator');
 
+const CLEARANCE_ORDER = ['public', 'internal', 'confidential', 'restricted'];
+const isAdmin = (user) => user.role?.name === 'admin';
+const rankOf = (user) => user.role?.accessLevel ?? 0;
+
+/**
+ * Non-admins may only hand out roles below their own and clearances up to their own.
+ * Returns an error message, or null when the grant is allowed.
+ */
+const checkCanGrant = (actor, { role, clearance }) => {
+  if (isAdmin(actor)) return null;
+  if (role && (role.name === 'admin' || (role.accessLevel ?? 0) >= rankOf(actor))) {
+    return 'You cannot assign a role at or above your own';
+  }
+  if (clearance && CLEARANCE_ORDER.indexOf(clearance) > CLEARANCE_ORDER.indexOf(actor.securityClearance)) {
+    return 'You cannot grant a clearance above your own';
+  }
+  return null;
+};
+
+/** Non-admins may only manage other users whose role ranks below their own. */
+const canManageTarget = (actor, target) => {
+  if (isAdmin(actor)) return true;
+  if (target._id.equals(actor._id)) return false;
+  return rankOf(target) < rankOf(actor);
+};
+
 class UserController {
   /**
    * @desc    Get all users
@@ -186,6 +212,11 @@ class UserController {
         role = await Role.findOne({ name: 'viewer' });
       }
 
+      const grantError = checkCanGrant(req.user, { role, clearance: securityClearance || 'internal' });
+      if (grantError) {
+        return res.status(403).json({ success: false, message: grantError });
+      }
+
       // Create user
       const user = new User({
         username,
@@ -240,7 +271,7 @@ class UserController {
         preferences 
       } = req.body;
 
-      const user = await User.findById(req.params.userId);
+      const user = await User.findById(req.params.userId).populate('role', 'name accessLevel');
       
       if (!user) {
         return res.status(404).json({
@@ -249,10 +280,29 @@ class UserController {
         });
       }
 
+      if (!canManageTarget(req.user, user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'You cannot modify this user'
+        });
+      }
+
+      // Department decides document access, so only administrators change it
+      if (department && department !== user.department && !isAdmin(req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only administrators can change a user\'s department'
+        });
+      }
+
       // Update fields
       if (fullName) user.fullName = fullName;
       if (department) user.department = department;
       if (securityClearance) {
+        const grantError = checkCanGrant(req.user, { clearance: securityClearance });
+        if (grantError) {
+          return res.status(403).json({ success: false, message: grantError });
+        }
         const validClearances = ['public', 'internal', 'confidential', 'restricted'];
         if (!validClearances.includes(securityClearance)) {
           return res.status(400).json({
@@ -320,12 +370,19 @@ class UserController {
    */
   async deleteUser(req, res) {
     try {
-      const user = await User.findById(req.params.userId);
+      const user = await User.findById(req.params.userId).populate('role', 'name accessLevel');
       
       if (!user) {
         return res.status(404).json({
           success: false,
           message: 'User not found'
+        });
+      }
+
+      if (!canManageTarget(req.user, user) && !user._id.equals(req.user._id)) {
+        return res.status(403).json({
+          success: false,
+          message: 'You cannot deactivate this user'
         });
       }
 
@@ -533,8 +590,14 @@ class UserController {
     try {
       const { userIds } = req.body;
 
+      const targets = await User.find({ _id: { $in: userIds.filter(id => mongoose.Types.ObjectId.isValid(id)) } })
+        .populate('role', 'name accessLevel');
+      const allowedIds = targets
+        .filter(t => !t._id.equals(req.user._id) && canManageTarget(req.user, t))
+        .map(t => t._id);
+
       const result = await User.updateMany(
-        { _id: { $in: userIds } },
+        { _id: { $in: allowedIds } },
         { $set: { isActive: false } }
       );
 
@@ -562,6 +625,13 @@ class UserController {
   async batchUpdateDepartment(req, res) {
     try {
       const { userIds, department } = req.body;
+
+      if (!isAdmin(req.user)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Only administrators can change departments'
+        });
+      }
 
       const result = await User.updateMany(
         { _id: { $in: userIds } },

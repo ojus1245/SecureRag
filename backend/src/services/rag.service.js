@@ -1,6 +1,6 @@
 const Document = require('../models/Document');
 const DocumentACL = require('../models/DocumentACL');
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { logAuditEvent } = require('../middleware/auditLogger');
@@ -17,7 +17,7 @@ class RAGService {
    */
   async addDocument(document) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/rag/documents`,
         {
           documentId: document._id,
@@ -54,7 +54,7 @@ class RAGService {
    */
   async updateDocument(document) {
     try {
-      const response = await axios.put(
+      const response = await aiClient.put(
         `${this.aiServiceUrl}/rag/documents/${document._id}`,
         {
           vectorId: document.vectorId,
@@ -89,7 +89,7 @@ class RAGService {
    */
   async deleteDocument(documentId) {
     try {
-      const response = await axios.delete(
+      const response = await aiClient.delete(
         `${this.aiServiceUrl}/rag/documents/${documentId}`,
         {
           timeout: this.retrievalTimeout
@@ -138,7 +138,7 @@ class RAGService {
         tags: doc.tags || []
       }));
 
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/rag/retrieve`,
         {
           query,
@@ -288,7 +288,7 @@ class RAGService {
    */
   async generateRAGResponse(query, documents, options = {}) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/rag/generate`,
         {
           query,
@@ -330,7 +330,7 @@ class RAGService {
    */
   async checkHealth() {
     try {
-      const response = await axios.get(
+      const response = await aiClient.get(
         `${this.aiServiceUrl}/health`,
         { timeout: 5000 }
       );

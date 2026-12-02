@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { logger } from '../utils/logger';
+import { authService } from '../services/authService';
 
 export const useWebSocket = (url) => {
   const [connectionStatus, setConnectionStatus] = useState('disconnected');
@@ -27,6 +28,13 @@ export const useWebSocket = (url) => {
         logger.info('WebSocket connected to', url);
         setConnectionStatus('connected');
         reconnectAttemptsRef.current = 0;
+
+        // The server ignores everything until it has seen a valid token
+        try {
+          ws.send(JSON.stringify({ type: 'auth', token: authService.getToken() }));
+        } catch (e) {
+          // ignore
+        }
 
         // Re-subscribe any channels that were registered
         for (const channel of subscribersRef.current.keys()) {
@@ -60,9 +68,12 @@ export const useWebSocket = (url) => {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         logger.info('WebSocket disconnected');
         setConnectionStatus('disconnected');
+
+        // 4401: the server rejected our token, so reconnecting with it will not help
+        if (event && event.code === 4401) return;
 
         // Auto-reconnect with backoff
         if (reconnectAttemptsRef.current < maxReconnectAttempts) {

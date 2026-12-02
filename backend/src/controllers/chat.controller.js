@@ -5,7 +5,7 @@ const auditService = require('../services/audit.service');
 const Conversation = require('../models/Conversation');
 const logger = require('../utils/logger');
 const crypto = require('crypto');
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const mongoose = require('mongoose');
 
 class ChatController {
@@ -28,7 +28,7 @@ class ChatController {
       try {
         const aiServiceUrl = config.aiService.url;
         
-        const response = await axios.post(
+        const response = await aiClient.post(
           `${aiServiceUrl}/safety/check`,
           { text },
           { timeout: 10000 }
@@ -122,14 +122,14 @@ class ChatController {
           type: 'retrieval_status',
           status: 'retrieving',
           message: 'Searching documents in knowledge base...'
-        });
+        }, req.user._id.toString());
       }
 
       // Safety check
       let safetyCheck;
       try {
         const aiServiceUrl = config.aiService.url;
-        const safetyResponse = await axios.post(
+        const safetyResponse = await aiClient.post(
           `${aiServiceUrl}/safety/check`,
           { text: query },
           { timeout: 10000 }
@@ -147,7 +147,7 @@ class ChatController {
         req.app.broadcastToChannel(`conversation:${activeConversationId}`, {
           type: 'safety_check',
           ...safetyCheck
-        });
+        }, req.user._id.toString());
       }
 
       if (!safetyCheck.safe) {

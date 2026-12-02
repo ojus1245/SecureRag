@@ -12,24 +12,13 @@ const crypto = require('crypto');
 const fs = require('fs');
 
 // Ensure uploads directory exists
-const uploadsDir = path.join(__dirname, '../../uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
 
 // ============================================
 // Multer Configuration
 // ============================================
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, uploadsDir);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = crypto.randomUUID();
-    cb(null, `${uniqueSuffix}${path.extname(file.originalname)}`);
-  }
-});
+// Files stay in memory: nothing is written to disk, so nothing can be served or left behind
+const storage = multer.memoryStorage();
 
 const fileFilter = (req, file, cb) => {
   const allowedTypes = [
@@ -285,6 +274,7 @@ router.route('/:documentId')
   .get(
     authorize('document:read'),
     checkDocumentAccess,
+    checkDocumentPermission('read'),
     documentController.getDocument
   )
   .put(
@@ -318,6 +308,7 @@ router.delete(
   '/:documentId/share/:userId',
   authorize('document:share'),
   checkDocumentAccess,
+  checkDocumentPermission('share'),
   documentController.removeShare
 );
 
@@ -325,6 +316,7 @@ router.get(
   '/:documentId/acl',
   authorize('document:read'),
   checkDocumentAccess,
+  checkDocumentPermission('share'),
   documentController.getDocumentACL
 );
 
@@ -336,6 +328,7 @@ router.get(
   '/:documentId/versions',
   authorize('document:read'),
   checkDocumentAccess,
+  checkDocumentPermission('read'),
   documentController.getVersionHistory
 );
 
@@ -359,6 +352,7 @@ router.post(
   '/:documentId/archive',
   authorize('document:update', 'document:delete'),
   checkDocumentAccess,
+  checkDocumentPermission('write'),
   documentController.toggleArchive
 );
 
@@ -366,6 +360,7 @@ router.post(
   '/:documentId/favorite',
   authorize('document:read'),
   checkDocumentAccess,
+  checkDocumentPermission('read'),
   documentController.toggleFavorite
 );
 

@@ -22,6 +22,8 @@ services:
         value: 0.0.0.0
       - key: LOG_LEVEL
         value: info
+      - key: APP_ENV
+        value: production
       - key: ROUTING_RULE
         value: external_only
       - key: GEMINI_MODEL
@@ -66,6 +68,10 @@ services:
         sync: false # Set in Render Dashboard (e.g. MongoDB Atlas mongodb+srv://...)
       - key: JWT_SECRET
         generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false # First administrator; created only if no admin exists
+      - key: ADMIN_PASSWORD
+        sync: false # 12+ characters
       - key: JWT_EXPIRES_IN
         value: 7d
       - key: AI_SERVICE_URL

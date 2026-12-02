@@ -11,6 +11,8 @@ import logging
 from typing import List, Dict, Any, Optional
 import numpy as np
 
+from app.env import is_production
+
 logger = logging.getLogger(__name__)
 
 
@@ -34,7 +36,13 @@ class PineconeVectorStore:
         self._indexed: Dict[str, Optional[str]] = {}
 
         # Derive distance-preserving vector encryption & metadata encryption from ENCRYPTION_KEY
-        enc_secret = os.getenv("ENCRYPTION_KEY", "securerag-default-vector-key").encode("utf-8")
+        raw_secret = os.getenv("ENCRYPTION_KEY", "").strip()
+        if not raw_secret:
+            if is_production():
+                raise RuntimeError("ENCRYPTION_KEY must be set in production")
+            logger.warning("ENCRYPTION_KEY is not set: using an insecure development key")
+            raw_secret = "securerag-default-vector-key"
+        enc_secret = raw_secret.encode("utf-8")
         key_digest = hashlib.sha256(enc_secret).digest()
         seed = int.from_bytes(key_digest[:8], "big")
         rng = np.random.default_rng(seed)

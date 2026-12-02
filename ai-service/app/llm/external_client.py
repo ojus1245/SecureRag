@@ -13,6 +13,10 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
+# httpx logs every request URL at INFO; keep it (and anything it may contain) out of the logs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 
 class ExternalLLMClient:
     """Client for Google Gemini API"""
@@ -57,7 +61,8 @@ class ExternalLLMClient:
 
         for current_model in models_to_try:
             try:
-                url = f"{self.base_url}/models/{current_model}:generateContent?key={self.api_key}"
+                url = f"{self.base_url}/models/{current_model}:generateContent"
+                headers = {"x-goog-api-key": self.api_key}
 
                 payload = {
                     "contents": [{
@@ -70,7 +75,7 @@ class ExternalLLMClient:
                 }
 
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
-                    response = await client.post(url, json=payload)
+                    response = await client.post(url, json=payload, headers=headers)
                     response.raise_for_status()
                     data = response.json()
 

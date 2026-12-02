@@ -158,6 +158,12 @@ class AuthService {
         newPassword
       });
       logger.info('Password changed successfully');
+
+      // The server revokes the old tokens when the password changes and returns new ones
+      const tokens = response.data?.data;
+      if (tokens?.token) {
+        this.setTokens(tokens.token, tokens.refreshToken);
+      }
       return response.data;
     } catch (error) {
       logger.error('Password change failed:', error);

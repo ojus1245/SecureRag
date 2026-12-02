@@ -26,9 +26,7 @@ echo - Frontend:    http://localhost:3000
 echo - Backend:     http://localhost:5000
 echo - AI Service:  http://localhost:8000
 echo.
-echo Admin Login:
-echo - Email:       admin@securerag.com
-echo - Password:    Admin@123456
+echo Demo accounts are only created when SEED_DEMO_USERS=true is set in backend\.env
 echo ===================================================
 pause
 

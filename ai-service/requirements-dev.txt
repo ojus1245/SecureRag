@@ -1,0 +1,3 @@
+# Test-only tools
+-r requirement.txt
+pytest>=8.0

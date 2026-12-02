@@ -7,7 +7,7 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "seed:roles": "node src/scripts/seedRoles.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "jest --runInBand --forceExit"
   },
   "keywords": [],
   "author": "",
@@ -45,8 +45,16 @@
     "husky": "^9.1.7",
     "jest": "^30.5.0",
     "jsdoc": "^4.0.5",
+    "mongodb-memory-server": "^11.4.0",
     "nodemon": "^3.1.14",
     "prettier": "^3.9.6",
     "supertest": "^7.2.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ],
+    "testTimeout": 120000
   }
 }

@@ -2,7 +2,7 @@ const Document = require('../models/Document');
 const DocumentACL = require('../models/DocumentACL');
 const User = require('../models/User');
 const crypto = require('crypto');
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { logAuditEvent } = require('../middleware/auditLogger');
@@ -169,7 +169,7 @@ class DocumentService {
    */
   async getEmbedding(content) {
     try {
-      const response = await axios.post(`${this.aiServiceUrl}/embeddings`, {
+      const response = await aiClient.post(`${this.aiServiceUrl}/embeddings`, {
         text: content,
         model: 'sentence-transformers/all-MiniLM-L6-v2'
       }, {

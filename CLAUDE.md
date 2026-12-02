@@ -26,7 +26,7 @@ cd frontend; npm install; npm run dev       # build: npm run build
 npm run lint                                # format: npm run format
 ```
 
-- **Tests:** there are none in any service. `npm test` in backend is a placeholder that exits 1. The frontend Jest config references a missing `src/test/setup.js`, and pytest is neither in `requirement.txt` nor installed.
+- **Tests:** `cd backend; npm test` (Jest + supertest on an in-memory MongoDB; the first run downloads a `mongod` binary of about 75 MB). `cd ai-service; pip install -r requirements-dev.txt; pytest`. Add `-t "name"` / `-k name` to run one test. Frontend has none (its Jest config references a missing `src/test/setup.js`). Under Jest, `mongoose.connect` needs `{ runtimeAdapters: { os: require('os') } }` because the driver loads `os` with a dynamic import that Jest's sandbox rejects.
 - **Lint:** the frontend has a large existing baseline of errors (~300), so compare against it. Backend ESLint 10 has no config file, so `npx eslint` fails.
 - **Env:** each service reads its own gitignored `.env`; see the `.env.example` files at the root and in `ai-service/`. Minimum is `MONGODB_URI`, `JWT_SECRET`, `AI_SERVICE_URL` (backend) and `GEMINI_API_KEY`, `PINECONE_API_KEY`, `ENCRYPTION_KEY` (AI service).
 - **Deployment:** `render.yaml` (Render free tier, 512 MB) is the real target. Keep embedding model loading lazy, CPU-only torch and one uvicorn worker.
@@ -50,11 +50,15 @@ npm run lint                                # format: npm run format
 
 ## Access control
 
-- Authorization is enforced only in the backend. The AI service has no authentication and trusts the document IDs it is given.
+- Authorization is enforced in the backend. The AI service trusts the document IDs it is given, and only checks a shared key: every route except `/health` needs `X-API-Key` = `AI_SERVICE_API_KEY` (the backend sends it through `backend/src/utils/aiClient.js`; use that client, not bare axios, for AI calls). Production (Render, or `APP_ENV=production`) refuses to start without that key, `ENCRYPTION_KEY`, and a strong `JWT_SECRET`.
+- Registration ignores any department or clearance the client sends: new users are `viewer`, `public`, `Unassigned`. Non-admins can only assign roles ranking below their own and clearances up to their own, cannot change departments, and cannot manage users ranking at or above them (`checkCanGrant` / `canManageTarget` in `user.controller.js`).
+- Tokens carry `type` (`access` / `refresh`) and `tokenVersion`; both are checked strictly. Logout, password change and reset bump `tokenVersion`, which revokes every session of that user.
+- Batch document operations check each document (`selectModifiableDocuments` in `document.controller.js`); uploads are held in memory and never written to disk or served.
+- WebSocket (`backend/src/websocket.js`): the first message must be `{type:'auth', token}`; channels are private per user, and `app.broadcastToChannel(channel, data, userId)` only reaches that user.
 - Route chain: `authenticate` → `authorize('resource:action')` (any listed permission suffices; `admin` bypasses) → `checkDocumentAccess` → `checkDocumentPermission`.
 - Classification order is `public < internal < confidential < restricted`, compared with `user.securityClearance`. This array is duplicated across files.
 - Document access rules exist **twice** and must be kept in sync: `middleware/documentACL.js` (REST) and `getAccessibleDocuments` in `rag.service.js` (chat). They already differ: chat has no admin bypass.
-- Role permissions are defined in `models/Role.js`. `config/database.js` seeds roles and persona users on every startup and resyncs existing personas' role, department and clearance, so manual edits to those are overwritten.
+- Role permissions are defined in `models/Role.js`. `config/database.js` seeds roles on every startup. The first admin is created from `ADMIN_EMAIL` / `ADMIN_PASSWORD` only when no admin exists. Demo personas (well-known passwords) are created only when `SEED_DEMO_USERS=true`, and existing accounts are never modified. Note `UserManagement.jsx` still gives every admin-created user the password `Temp@123456`.
 
 ## Encryption: what is real
 
@@ -73,7 +77,7 @@ npm run lint                                # format: npm run format
 - `rag/Citation_generator.py` has a capital C; imports try both spellings for Linux.
 - URL resolution: `backend/src/config/config.js` and `frontend/src/constants/api.js` append `.onrender.com` to dotless non-localhost hosts and force https on non-local ones.
 - Express sanitization HTML-escapes `<` and `>` in every body, param and query string.
-- Rate limiting and audit middleware are off unless `ENABLE_RATE_LIMITING` / `ENABLE_AUDIT_LOGGING` are `true`. Explicit `auditService.logEvent` calls in controllers are not gated by the latter.
+- Rate limiting and audit middleware default to on in production and off elsewhere; `ENABLE_RATE_LIMITING` / `ENABLE_AUDIT_LOGGING` override either way, and the production rate limit defaults to 600 per 15 minutes. Explicit `auditService.logEvent` calls in controllers are not gated by the latter.
 - PostgreSQL (`database/`) is not used by any service; Redis is optional.
 
 ## Frontend notes

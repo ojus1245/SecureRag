@@ -1,4 +1,4 @@
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const config = require('../config/config');
 const logger = require('../utils/logger');
 const { logAuditEvent, logSecurityEvent } = require('../middleware/auditLogger');
@@ -15,7 +15,7 @@ class AIService {
    */
   async checkSafety(query, userId) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/safety/check`,
         { text: query, userId },
         { timeout: 10000, headers: { 'Content-Type': 'application/json' } }
@@ -46,7 +46,7 @@ class AIService {
  */
   async generateResponse(query, documents, options = {}) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/generate`,
         {
           query,
@@ -101,7 +101,7 @@ class AIService {
    */
   async getSuggestions(query, userId) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/suggestions`,
         { query, userId, maxSuggestions: 5 },
         { timeout: 10000, headers: { 'Content-Type': 'application/json' } }
@@ -118,7 +118,7 @@ class AIService {
    */
   async generateEmbedding(text) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/embeddings`,
         { text, model: 'sentence-transformers/all-MiniLM-L6-v2' },
         { timeout: 30000, headers: { 'Content-Type': 'application/json' } }
@@ -135,7 +135,7 @@ class AIService {
    */
   async classifyDocument(content) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/classify`,
         { text: content },
         { timeout: 15000, headers: { 'Content-Type': 'application/json' } }
@@ -157,7 +157,7 @@ class AIService {
    */
   async extractEntities(text) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/entities`,
         { text },
         { timeout: 15000, headers: { 'Content-Type': 'application/json' } }
@@ -174,7 +174,7 @@ class AIService {
    */
   async summarizeDocument(content, maxLength = 200) {
     try {
-      const response = await axios.post(
+      const response = await aiClient.post(
         `${this.aiServiceUrl}/summarize`,
         { text: content, maxLength },
         { timeout: 30000, headers: { 'Content-Type': 'application/json' } }
@@ -191,7 +191,7 @@ class AIService {
    */
   async checkHealth() {
     try {
-      const response = await axios.get(
+      const response = await aiClient.get(
         `${this.aiServiceUrl}/health`,
         { timeout: 5000 }
       );
@@ -249,7 +249,7 @@ class AIService {
    */
   async getModelInfo() {
     try {
-      const response = await axios.get(
+      const response = await aiClient.get(
         `${this.aiServiceUrl}/models`,
         { timeout: 10000 }
       );

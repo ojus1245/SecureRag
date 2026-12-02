@@ -4,7 +4,7 @@
  */
 require('dotenv').config();
 const mongoose = require('mongoose');
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const config = require('../config/config');
 const Document = require('../models/Document');
 const DocumentACL = require('../models/DocumentACL');
@@ -27,13 +27,13 @@ async function main() {
         // 3. Tell the AI service to clear its vector store
         const aiUrl = config.aiService.url;
         try {
-            const list = await axios.get(`${aiUrl}/rag/documents`);
+            const list = await aiClient.get(`${aiUrl}/rag/documents`);
             const docs = list.data.documents || [];
             logger.info(`AI service has ${docs.length} documents in its vector store`);
 
             for (const d of docs) {
                 try {
-                    await axios.delete(`${aiUrl}/rag/documents/${d.documentId}`);
+                    await aiClient.delete(`${aiUrl}/rag/documents/${d.documentId}`);
                 } catch (err) {
                     logger.warn(`Failed to delete ${d.documentId} from AI store: ${err.message}`);
                 }

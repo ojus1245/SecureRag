@@ -37,7 +37,9 @@ class AuthController {
         });
       }
 
-      const { username, email, password, fullName, department, securityClearance } = req.body;
+      // Clearance and department decide what a user can read, so an administrator assigns them;
+      // anything sent by the client is ignored.
+      const { username, email, password, fullName } = req.body;
 
       // Check if user already exists
       const existingUser = await User.findOne({ 
@@ -77,8 +79,8 @@ class AuthController {
         email,
         password,
         fullName,
-        department,
-        securityClearance: securityClearance || 'internal',
+        department: 'Unassigned',
+        securityClearance: 'public',
         role: defaultRole._id,
         isActive: true,
         lastLogin: null
@@ -218,7 +220,14 @@ class AuthController {
       }
 
       // Verify refresh token
-      const decoded = jwt.verify(refreshToken, config.jwt.secret);
+      const decoded = jwt.verify(refreshToken, config.jwt.secret, { algorithms: ['HS256'] });
+
+      if (decoded.type !== 'refresh') {
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid refresh token'
+        });
+      }
       
       // Get user
       const user = await User.findById(decoded.userId).populate('role');
@@ -231,7 +240,7 @@ class AuthController {
       }
 
       // Check token version
-      if (decoded.tokenVersion !== undefined && user.tokenVersion && decoded.tokenVersion !== user.tokenVersion) {
+      if ((decoded.tokenVersion || 0) !== (user.tokenVersion || 0)) {
         return res.status(401).json({
           success: false,
           message: 'Refresh token has been revoked. Please login again.'
@@ -266,8 +275,8 @@ class AuthController {
    */
   async logout(req, res) {
     try {
-      // In a stateless JWT system, we can implement token blacklisting here
-      // For now, just return success
+      // Bumping tokenVersion invalidates every access and refresh token issued so far
+      await User.updateOne({ _id: req.user._id }, { $inc: { tokenVersion: 1 } });
       logger.info(`User logged out: ${req.user.username}`);
       
       res.status(200).json({
@@ -365,13 +374,20 @@ class AuthController {
 
       // Update password
       user.password = newPassword;
+      user.passwordChangedAt = new Date();
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
       await user.save();
 
       logger.info(`Password changed for user: ${user.username}`);
 
+      // Old tokens were just revoked; hand the caller fresh ones so this session continues
       res.status(200).json({
         success: true,
-        message: 'Password changed successfully'
+        message: 'Password changed successfully',
+        data: {
+          token: this.generateToken(user),
+          refreshToken: this.generateRefreshToken(user)
+        }
       });
     } catch (error) {
       logger.error('Change password error:', error);
@@ -404,7 +420,7 @@ class AuthController {
       if (user) {
         // Generate password reset token
         const resetToken = jwt.sign(
-          { userId: user._id, purpose: 'password-reset' },
+          { userId: user._id, purpose: 'password-reset', tokenVersion: user.tokenVersion || 0 },
           config.jwt.secret,
           { expiresIn: '1h' }
         );
@@ -445,7 +461,17 @@ class AuthController {
       }
 
       // Verify token
-      const decoded = jwt.verify(token, config.jwt.secret);
+      const decoded = jwt.verify(token, config.jwt.secret, { algorithms: ['HS256'] });
+
+      const resetUser = decoded.purpose === 'password-reset'
+        ? await User.findById(decoded.userId).select('tokenVersion')
+        : null;
+      if (!resetUser || (decoded.tokenVersion || 0) !== (resetUser.tokenVersion || 0)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid or expired reset token'
+        });
+      }
       
       if (decoded.purpose !== 'password-reset') {
         return res.status(400).json({
@@ -465,6 +491,8 @@ class AuthController {
 
       // Update password
       user.password = newPassword;
+      user.passwordChangedAt = new Date();
+      user.tokenVersion = (user.tokenVersion || 0) + 1;
       await user.save();
 
       logger.info(`Password reset for user: ${user.username}`);

@@ -10,11 +10,35 @@ const auditService = require('../services/audit.service');
 
 const logger = require('../utils/logger');
 const fs = require('fs');
+const { Readable } = require('stream');
+const mongoose = require('mongoose');
 const path = require('path');
 const csv = require('csv-parser');
-const axios = require('axios');
+const aiClient = require('../utils/aiClient');
 const mammoth = require('mammoth');
 const pdfParse = require('pdf-parse');
+
+/**
+ * Of the given document IDs, the ones this user may act on with `permission`
+ * (admin, owner, or an active ACL grant that includes the permission).
+ */
+async function selectModifiableDocuments(user, ids, permission) {
+  const valid = (Array.isArray(ids) ? ids : []).filter(id => mongoose.Types.ObjectId.isValid(id));
+  const docs = await Document.find({ _id: { $in: valid } }).select('_id owner classification');
+  if (user.role?.name === 'admin') return docs;
+
+  const acls = await DocumentACL.find({
+    document: { $in: docs.map(d => d._id) },
+    user: user._id,
+    isActive: true,
+    $or: [{ expiresAt: { $gt: new Date() } }, { expiresAt: null }]
+  });
+  const granted = new Map(acls.map(a => [a.document.toString(), a.permissions || []]));
+
+  return docs.filter(d =>
+    d.owner.equals(user._id) || (granted.get(d._id.toString()) || []).includes(permission)
+  );
+}
 
 class DocumentController {
   /**
@@ -67,7 +91,7 @@ class DocumentController {
       // If content is empty but a file was uploaded, extract text from file
       if (req.file) {
         try {
-          const rawBuf = fs.readFileSync(req.file.path);
+          const rawBuf = req.file.buffer;
           const ext = path.extname(req.file.originalname).toLowerCase();
           let extractedText = '';
 
@@ -271,7 +295,7 @@ class DocumentController {
 
       try {
         const aiServiceUrl = config.aiService.url;
-        const response = await axios.post(
+        const response = await aiClient.post(
           `${aiServiceUrl}/safety/check`,
           { text },
           { timeout: 10000 }
@@ -341,14 +365,12 @@ class DocumentController {
       const uploaded = [];
 
       await new Promise((resolve, reject) => {
-        fs.createReadStream(req.file.path)
+        Readable.from(req.file.buffer)
           .pipe(csv())
           .on('data', (data) => results.push(data))
           .on('end', resolve)
           .on('error', reject);
       });
-
-      try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
 
       if (results.length === 0) {
         return res.status(400).json({ success: false, message: 'CSV file is empty' });
@@ -458,14 +480,12 @@ class DocumentController {
       const results = [];
 
       await new Promise((resolve, reject) => {
-        fs.createReadStream(req.file.path)
+        Readable.from(req.file.buffer)
           .pipe(csv())
           .on('data', (data) => results.push(data))
           .on('end', resolve)
           .on('error', reject);
       });
-
-      try { fs.unlinkSync(req.file.path); } catch (e) { /* ignore */ }
 
       if (results.length === 0) {
         return res.status(400).json({ success: false, message: 'CSV file is empty' });
@@ -516,7 +536,7 @@ class DocumentController {
           const row = results[i];
           if (row.content) {
             try {
-              const response = await axios.post(
+              const response = await aiClient.post(
                 `${aiServiceUrl}/safety/check`,
                 { text: row.content },
                 { timeout: 5000 }
@@ -1118,19 +1138,23 @@ class DocumentController {
     try {
       const { documentIds } = req.body;
 
-      for (const id of documentIds) {
+      const allowed = await selectModifiableDocuments(req.user, documentIds, 'delete');
+      const allowedIds = allowed.map(d => d._id);
+
+      for (const id of allowedIds) {
         try { await ragService.deleteDocument(id); } catch (e) { /* ignore */ }
       }
 
-      await DocumentACL.deleteMany({ document: { $in: documentIds } });
-      const result = await Document.deleteMany({ _id: { $in: documentIds } });
+      await DocumentACL.deleteMany({ document: { $in: allowedIds } });
+      const result = await Document.deleteMany({ _id: { $in: allowedIds } });
 
       logger.info(`Batch deleted ${result.deletedCount} documents by ${req.user.username}`);
 
       res.status(200).json({
         success: true,
         message: `Successfully deleted ${result.deletedCount} documents`,
-        deletedCount: result.deletedCount
+        deletedCount: result.deletedCount,
+        skippedCount: documentIds.length - result.deletedCount
       });
     } catch (error) {
       logger.error('Batch delete documents error:', error);
@@ -1147,8 +1171,21 @@ class DocumentController {
     try {
       const { documentIds, classification } = req.body;
 
+      // Only documents the user may edit, and only within the user's own clearance
+      const levels = ['public', 'internal', 'confidential', 'restricted'];
+      const clearance = levels.indexOf(req.user.securityClearance);
+      if (levels.indexOf(classification) > clearance) {
+        return res.status(403).json({
+          success: false,
+          message: 'Insufficient clearance to set this classification level'
+        });
+      }
+      const allowed = (await selectModifiableDocuments(req.user, documentIds, 'write'))
+        .filter(d => levels.indexOf(d.classification) <= clearance);
+      const allowedIds = allowed.map(d => d._id);
+
       const result = await Document.updateMany(
-        { _id: { $in: documentIds } },
+        { _id: { $in: allowedIds } },
         {
           $set: {
             classification,
@@ -1163,7 +1200,8 @@ class DocumentController {
       res.status(200).json({
         success: true,
         message: `Successfully updated classification for ${result.modifiedCount} documents`,
-        modifiedCount: result.modifiedCount
+        modifiedCount: result.modifiedCount,
+        skippedCount: documentIds.length - allowedIds.length
       });
     } catch (error) {
       logger.error('Batch update classification error:', error);

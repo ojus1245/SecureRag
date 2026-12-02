@@ -57,15 +57,6 @@ const registerValidation = [
     .isLength({ min: 2, max: 100 })
     .withMessage('Full name must be between 2 and 100 characters'),
   
-  body('department')
-    .trim()
-    .notEmpty()
-    .withMessage('Department is required'),
-  
-  body('securityClearance')
-    .optional()
-    .isIn(['public', 'internal', 'confidential', 'restricted'])
-    .withMessage('Invalid security clearance level')
 ];
 
 const loginValidation = [
