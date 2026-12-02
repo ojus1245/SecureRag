@@ -6,58 +6,29 @@ A privacy-aware Retrieval-Augmented Generation (RAG) system designed for enterpr
 
 ## 🏗 Architecture
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                        Frontend                             │
-│                   React + Nginx (Port 3000)                 │
-└──────────────────────┬──────────────────────────────────────┘
-                       │ REST API
-┌──────────────────────▼──────────────────────────────────────┐
-│                     Backend API                             │
-│               Node.js + Express (Port 5000)                 │
-│  ┌─────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐    │
-│  │  Auth   │ │Documents │ │   Chat   │ │    Audit     │    │
-│  │ Service │ │ Service  │ │ Service  │ │   Service    │    │
-│  └─────────┘ └──────────┘ └──────────┘ └──────────────┘    │
-└────┬──────────────┬──────────────┬──────────────────────────┘
-     │              │              │
-┌────▼──────────────▼──────────────▼──────────────────────────┐
-│                     AI Service                              │
-│               Python + FastAPI (Port 8000)                  │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────────┐   │
-│  │Embeddings│ │Encryption│ │  Safety  │ │     RAG      │   │
-│  │ Engine   │ │  Layer   │ │Classifier│ │ Orchestrator │   │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────────┘   │
-└────┬──────────────┬──────────────┬──────────────────────────┘
-     │              │              │
-┌────▼────┐  ┌──────▼────┐  ┌─────▼─────┐  ┌────────────────┐
-│ MongoDB │  │PostgreSQL │  │   Redis   │  │    Ollama      │
-│  :27017 │  │   :5432   │  │   :6379   │  │    :11434      │
-└─────────┘  └───────────┘  └───────────┘  └────────────────┘
-```
+- **Frontend (`frontend/`, Port 3000)**: React 18 + Vite + MUI + Redux Toolkit + WebSocket streaming (`WebSocketProvider`).
+- **Backend API Gateway (`backend/`, Port 5000)**: Node.js + Express 5 + Mongoose (MongoDB / MongoDB Atlas), unified `accessPolicy` (RBAC + DocumentACL), AES-256-GCM content encryption (`ENCRYPTION_KEY`), throttled `/api/warmup`, and metadata-only `finish`-event audit logging with TTL retention.
+- **AI Microservice (`ai-service/`, Port 8000)**: Python + FastAPI + `fastembed` ONNX (`sentence-transformers/all-MiniLM-L6-v2`, 384 dims) + **Pinecone** (`PINECONE_NAMESPACE` per environment, orthogonal vector encryption + Fernet chunk-text encryption) + **Google Gemini** (`gemini-3.5-flash-lite` with SSE streaming).
 
 ## ✨ Key Features
 
 ### 🔐 Security & Privacy
-- **AES-256-GCM encryption** for documents and embeddings at rest
-- **JWT authentication** with refresh tokens and optional MFA
-- **Role-based access control** (RBAC) with document-level ACLs
+- **AES-256-GCM encryption** (`iv:authTag:ciphertext` via `ENCRYPTION_KEY`) for stored documents and **orthogonal vector + Fernet metadata encryption** in Pinecone
+- **JWT authentication** with typed access/refresh tokens, `tokenVersion` revocation, and optional MFA
+- **Unified RBAC + Document-Level ACLs** (`accessPolicy.js`) enforced consistently across REST and RAG chat
 - **Data sanitization** against XSS, NoSQL injection, and HPP attacks
-- **Content safety classification** with ML + rule-based hybrid approach
+- **Content safety classification** with AI classifier + shared local fallback rules
 
 ### 🧠 AI & RAG
-- **Local LLM** support via Ollama (Llama 2, Mistral, etc.)
-- **External LLM** support (OpenAI, Anthropic) with automatic routing
-- **Sentence-transformer embeddings** (all-MiniLM-L6-v2, 384 dimensions)
-- **Encrypted vector storage** with FAISS/ChromaDB
-- **Citation generation** linking responses back to source documents
-- **Safety-first approach** — all queries pass through content moderation
+- **Google Gemini** (`gemini-3.5-flash-lite`) with **WebSocket SSE streaming** and 60s timeout
+- **fastembed (ONNX)** (`all-MiniLM-L6-v2`, 384 dimensions, single-thread lazy load, `asyncio.to_thread`)
+- **Pinecone Serverless** with namespace isolation (`dev` / `prod`), chunked indexing (`800` chars / `100` overlap), and background re-indexing
+- **Citation generation** linking responses back to matched document chunks
 
 ### 📊 Enterprise Features
-- **Comprehensive audit logging** with configurable retention
+- **Lightweight audit logging** (one metadata-only row per request on `finish`, TTL index retention)
 - **Rate limiting** and request throttling
-- **Redis caching** for performance optimization
-- **Health check endpoints** for monitoring
+- **Health check & `/api/warmup` endpoints** for monitoring and cold-start mitigation
 - **Graceful shutdown** handling across all services
 
 ---

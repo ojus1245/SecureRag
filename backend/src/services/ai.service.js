@@ -62,7 +62,7 @@ class AIService {
           }
         },
         {
-          timeout: 300000,     // 5 minutes — CPU inference is slow
+          timeout: 60000,      // P13: 60s generation timeout
           headers: { 'Content-Type': 'application/json' }
         }
       );
@@ -90,6 +90,78 @@ class AIService {
         (error.response?.status ? ` (HTTP ${error.response.status})` : '')
       );
     }
+  }
+
+  /**
+   * Stream response chunks from AI service over SSE
+   */
+  async streamResponse(query, documents, options = {}, onChunk = () => {}) {
+    const response = await aiClient.post(
+      `${this.aiServiceUrl}/generate/stream`,
+      {
+        query,
+        documents: documents.map(doc => ({
+          id: doc._id,
+          title: doc.title,
+          content: doc.content,
+          relevanceScore: doc.relevanceScore,
+          classification: doc.classification
+        })),
+        options: {
+          maxTokens: options.maxTokens || 500,
+          temperature: options.temperature || 0.7,
+          model: options.model || 'default',
+          includeCitations: options.includeCitations !== false,
+          userId: options.userId
+        }
+      },
+      {
+        timeout: 60000,
+        responseType: 'stream',
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+
+    let fullText = '';
+    let citations = [];
+    let buffer = '';
+
+    await new Promise((resolve, reject) => {
+      response.data.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const payloadStr = trimmed.slice(5).trim();
+          if (!payloadStr || payloadStr === '[DONE]') continue;
+          try {
+            const parsed = JSON.parse(payloadStr);
+            if (parsed.chunk) {
+              fullText += parsed.chunk;
+              onChunk(parsed.chunk);
+            }
+            if (Array.isArray(parsed.citations)) {
+              citations = parsed.citations;
+            }
+          } catch {
+            // ignore malformed SSE line
+          }
+        }
+      });
+      response.data.on('end', resolve);
+      response.data.on('error', reject);
+    });
+
+    return {
+      text: fullText,
+      citations,
+      confidence: 0.85,
+      model: 'gemini-stream',
+      usage: {},
+      responseTime: null
+    };
   }
 
   /**

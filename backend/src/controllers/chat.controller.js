@@ -170,19 +170,48 @@ class ChatController {
 
       const docs = (retrievalResult && retrievalResult.documents) ? retrievalResult.documents : [];
 
-      // Generate response
+      // Generate response (stream via WebSocket when stream=true)
       let response;
       try {
-        response = await aiService.generateResponse(
-          query,
-          docs,
-          {
-            userId: req.user._id,
-            temperature,
-            maxResults,
-            conversationId: activeConversationId
+        if (stream) {
+          response = await aiService.streamResponse(
+            query,
+            docs,
+            {
+              userId: req.user._id,
+              temperature,
+              maxResults,
+              conversationId: activeConversationId
+            },
+            (chunk) => {
+              if (req.app.broadcastToChannel) {
+                req.app.broadcastToChannel(`conversation:${activeConversationId}`, {
+                  type: 'stream_chunk',
+                  chunk,
+                  conversationId: activeConversationId
+                }, req.user._id.toString());
+              }
+            }
+          );
+          if (req.app.broadcastToChannel) {
+            req.app.broadcastToChannel(`conversation:${activeConversationId}`, {
+              type: 'stream_end',
+              conversationId: activeConversationId,
+              citations: response.citations || []
+            }, req.user._id.toString());
           }
-        );
+        } else {
+          response = await aiService.generateResponse(
+            query,
+            docs,
+            {
+              userId: req.user._id,
+              temperature,
+              maxResults,
+              conversationId: activeConversationId
+            }
+          );
+        }
       } catch (generationError) {
         logger.error('Response generation failed:', generationError);
         console.error('CHAT GENERATION ERROR:', generationError.message, generationError.stack);

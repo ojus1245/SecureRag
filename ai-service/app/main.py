@@ -15,7 +15,7 @@ from typing import Dict, Any
 from fastapi import FastAPI, Request, Response, HTTPException, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 import uvicorn
 
@@ -427,6 +427,36 @@ async def generate_llm_response(request: Dict[str, Any]):
     except Exception as e:
         logger.error(f"LLM generation failed: {str(e)}")
         raise HTTPException(status_code=500, detail="LLM generation failed")
+
+
+@app.post("/generate/stream")
+async def generate_llm_stream(request: Dict[str, Any]):
+    """Stream LLM response as SSE chunks"""
+    import json as _json
+
+    query = request.get("query", "")
+    documents = request.get("documents", [])
+    options = request.get("options", {})
+
+    async def event_stream():
+        try:
+            prompt = llm_router._build_prompt(query, documents) if hasattr(llm_router, "_build_prompt") else query
+            citations = llm_router._build_citations(documents) if hasattr(llm_router, "_build_citations") else []
+            client = getattr(llm_router, "external_client", None)
+            if client and client.api_key:
+                async for chunk in client.stream_generate(prompt, options):
+                    yield f"data: {_json.dumps({'chunk': chunk})}\n\n"
+                yield f"data: {_json.dumps({'done': True, 'citations': citations})}\n\n"
+                return
+            # Fallback to non-streaming route
+            resp = await llm_router.route(query=query, documents=documents, options=options)
+            yield f"data: {_json.dumps({'chunk': resp.get('text', '')})}\n\n"
+            yield f"data: {_json.dumps({'done': True, 'citations': resp.get('citations', [])})}\n\n"
+        except Exception as e:
+            logger.error(f"Streaming generation failed: {e}")
+            yield f"data: {_json.dumps({'error': 'Streaming generation failed', 'done': True})}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 if __name__ == "__main__":

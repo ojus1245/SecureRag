@@ -62,26 +62,25 @@ npm run lint                                # format: npm run format
 
 ## Encryption: what is real
 
-- Mongo stores plaintext `content` next to `encryptedContent`, and RAG depends on the plaintext.
-- `document.service.js` key storage is a mock: each random key is discarded, and IV and auth tag are not saved, so `encryptedContent` and `encryptedEmbedding` cannot be decrypted.
-- Pinecone encryption (`pinecone_store.py`) is real: vectors get a permutation and sign flip, chunk text gets Fernet, both derived from `ENCRYPTION_KEY`. Changing that key invalidates the index. Other metadata, including titles, is plaintext.
+- Mongo stores plaintext `content` (used for Mongo `$text` fallback) alongside `encryptedContent` (`iv:authTag:ciphertext` AES-256-GCM via `ENCRYPTION_KEY`, decryptable with `documentService.decryptContent`).
+- Pinecone encryption (`pinecone_store.py`) is real: vectors get a permutation and sign flip, chunk text gets Fernet, both derived from `ENCRYPTION_KEY`, isolated per `PINECONE_NAMESPACE` (`dev` / `prod`). Changing that key invalidates the index. Other metadata, including titles, is plaintext.
 - `ai-service/vector_store.json` (gitignored) is the legacy local store holding document plaintext.
 
 ## Known traps
 
-- Pinecone failures are caught and retrieval silently becomes keyword-only. Check `method` in the `/rag/retrieve` response (`chromadb_vector` means Pinecone).
-- Documents are indexed on upload and, if missing or changed, on the next chat query (`retriever._index_candidates`, 20s budget). Change detection uses `contentHash` on chunk 0 in Pinecone, so chunk 0 must be written last. Nothing is indexed at startup, to keep model loading lazy.
-- `retriever.chroma_store` is actually a `PineconeVectorStore`, and "chroma" names and logs refer to Pinecone. `chroma_store.py` is unused.
+- Pinecone failures are caught and retrieval falls back to MongoDB `$text` search (with `accessPolicy` applied). Check `method` in the `/rag/retrieve` response (`chromadb_vector` means Pinecone).
+- Documents are indexed in the background on upload (`indexStatus`: `pending`/`indexed`/`failed`) and missing/stale documents flagged in `needsIndexing` are re-indexed in the background. Change detection uses `INDEX_VERSION` + `contentHash` on chunk 0 in Pinecone. Nothing is indexed at startup, keeping `fastembed` ONNX loading lazy.
+- `retriever.chroma_store` is actually a `PineconeVectorStore`.
 - The retriever's result cache has no TTL; it is cleared whenever the index changes, and fallback results are not cached.
 - The backend calls AI endpoints that do not exist: `PUT /rag/documents/:id`, `/suggestions`, `/classify`, `/entities`, `/summarize`, `/models`.
 - `rag/Citation_generator.py` has a capital C; imports try both spellings for Linux.
 - URL resolution: `backend/src/config/config.js` and `frontend/src/constants/api.js` append `.onrender.com` to dotless non-localhost hosts and force https on non-local ones.
 - Express sanitization HTML-escapes `<` and `>` in every body, param and query string.
-- Rate limiting and audit middleware default to on in production and off elsewhere; `ENABLE_RATE_LIMITING` / `ENABLE_AUDIT_LOGGING` override either way, and the production rate limit defaults to 600 per 15 minutes. Explicit `auditService.logEvent` calls in controllers are not gated by the latter.
+- Rate limiting and audit middleware default to on in production and off elsewhere; `ENABLE_RATE_LIMITING` / `ENABLE_AUDIT_LOGGING` override either way, and the production rate limit defaults to 600 per 15 minutes.
 - PostgreSQL (`database/`) is not used by any service; Redis is optional.
 
 ## Frontend notes
 
-- State is Redux (`src/store`) accessed through `src/hooks`. `context/ChatContext.jsx`, `components/chat/WelcomeScreen.jsx` and `components/ui/Sidebar.jsx` are dead code (they depend on a nonexistent `services/api`).
+- State is Redux (`src/store`) accessed through `src/hooks`. WebSocket uses a single shared `WebSocketProvider` (`src/context/WebSocketContext.jsx`).
 - `adminService.js` re-exports `admin.service.js`; `role.service.js` and `roleService.js` also both exist. Check which one is imported before editing.
 - Take URLs from `src/constants/api.js`; never hardcode localhost. Some endpoints listed there have no backend route. Guard API payloads with `Array.isArray()` before mapping.

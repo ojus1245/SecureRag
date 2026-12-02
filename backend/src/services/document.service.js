@@ -78,36 +78,36 @@ class DocumentService {
       .digest('hex');
   }
 
+  getMasterKey() {
+    const raw = (process.env.ENCRYPTION_KEY || this.encryptionKey || '').trim();
+    if (!raw) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('ENCRYPTION_KEY must be set in production');
+      }
+      return crypto.createHash('sha256').update('securerag-dev-master-key').digest();
+    }
+    return crypto.createHash('sha256').update(raw).digest();
+  }
+
   /**
-   * Encrypt document content
+   * Encrypt document content with AES-256-GCM using the master key.
+   * Packs iv:authTag:ciphertext so records are genuinely decryptable.
    */
   async encryptContent(content) {
     try {
-      // Generate encryption key
-      const key = this.generateEncryptionKey();
-      const iv = crypto.randomBytes(16);
-
-      // Create cipher
+      const key = this.getMasterKey();
+      const iv = crypto.randomBytes(12);
       const cipher = crypto.createCipheriv(this.algorithm, key, iv);
 
-      // Encrypt content
       let encrypted = cipher.update(content, 'utf8', 'hex');
       encrypted += cipher.final('hex');
-
-      // Get auth tag
       const authTag = cipher.getAuthTag();
 
-      // Generate key ID
-      const keyId = crypto.randomUUID();
-
-      // Store key (in production, use KMS)
-      await this.storeEncryptionKey(keyId, key);
-
       return {
-        ciphertext: encrypted,
+        ciphertext: `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`,
         iv: iv.toString('hex'),
         authTag: authTag.toString('hex'),
-        keyId
+        keyId: 'master-v1'
       };
     } catch (error) {
       logger.error('Encrypt content error:', error);
@@ -116,27 +116,32 @@ class DocumentService {
   }
 
   /**
-   * Decrypt document content
+   * Decrypt document content packed as iv:authTag:ciphertext (or 4-arg form).
    */
-  async decryptContent(encryptedContent, keyId, iv, authTag) {
+  async decryptContent(encryptedContent, keyId = null, iv = null, authTag = null) {
     try {
-      // Retrieve encryption key
-      const key = await this.retrieveEncryptionKey(keyId);
+      let ivHex = iv;
+      let tagHex = authTag;
+      let cipherHex = encryptedContent;
 
-      // Create decipher
+      if (!ivHex && !tagHex && typeof encryptedContent === 'string' && encryptedContent.includes(':')) {
+        const parts = encryptedContent.split(':');
+        if (parts.length !== 3) {
+          throw new Error('Invalid encrypted payload format');
+        }
+        [ivHex, tagHex, cipherHex] = parts;
+      }
+
+      const key = this.getMasterKey();
       const decipher = crypto.createDecipheriv(
         this.algorithm,
         key,
-        Buffer.from(iv, 'hex')
+        Buffer.from(ivHex, 'hex')
       );
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
 
-      // Set auth tag
-      decipher.setAuthTag(Buffer.from(authTag, 'hex'));
-
-      // Decrypt content
-      let decrypted = decipher.update(encryptedContent, 'hex', 'utf8');
+      let decrypted = decipher.update(cipherHex, 'hex', 'utf8');
       decrypted += decipher.final('utf8');
-
       return decrypted;
     } catch (error) {
       logger.error('Decrypt content error:', error);
@@ -145,17 +150,13 @@ class DocumentService {
   }
 
   /**
-   * Decrypt document content (simplified for controller use)
+   * Decrypt document content for controller use
    */
-  async decryptDocumentContent(encryptedContent, userId) {
-    try {
-      // In production, this would retrieve the actual encrypted data
-      // For now, return a placeholder decryption
-      return encryptedContent;
-    } catch (error) {
-      logger.error('Decrypt document content error:', error);
-      throw error;
+  async decryptDocumentContent(encryptedContent) {
+    if (typeof encryptedContent === 'string' && encryptedContent.includes(':')) {
+      return this.decryptContent(encryptedContent);
     }
+    return encryptedContent;
   }
 
   /**

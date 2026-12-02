@@ -2,6 +2,7 @@
 External LLM Client for Google Gemini API
 """
 
+import json
 import logging
 import os
 from typing import Dict, Any, Optional, AsyncGenerator
@@ -115,12 +116,49 @@ class ExternalLLMClient:
             "timestamp": datetime.now().isoformat()
         }
 
+    async def stream_generate(
+        self,
+        prompt: str,
+        options: Optional[Dict[str, Any]] = None,
+    ) -> AsyncGenerator[str, None]:
+        """Stream response chunks from Gemini SSE API."""
+        options = options or {}
+        if not self.api_key:
+            return
+
+        url = f"{self.base_url}/models/{self.model}:streamGenerateContent?alt=sse"
+        headers = {"x-goog-api-key": self.api_key}
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": options.get("temperature", 0.7),
+                "maxOutputTokens": options.get("max_tokens", 800),
+            },
+        }
+
+        async with httpx.AsyncClient(timeout=60) as client:
+            async with client.stream("POST", url, json=payload, headers=headers) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if not raw or raw == "[DONE]":
+                        continue
+                    try:
+                        chunk_data = json.loads(raw)
+                        text = chunk_data["candidates"][0]["content"]["parts"][0]["text"]
+                        if text:
+                            yield text
+                    except Exception:
+                        continue
+
     async def generate_stream(self,
                               prompt: str,
                               options: Optional[Dict[str, Any]] = None) -> AsyncGenerator[str, None]:
-        """Simple non-streaming wrapper"""
-        result = await self.generate(prompt, options)
-        yield result.get("text", "")
+        """Stream response chunks from Gemini SSE API."""
+        async for chunk in self.stream_generate(prompt, options):
+            yield chunk
 
     def check_health(self) -> Dict[str, Any]:
         """Report configuration status"""
