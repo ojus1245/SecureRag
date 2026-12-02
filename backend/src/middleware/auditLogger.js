@@ -6,87 +6,54 @@ const crypto = require('crypto');
  * Audit Logger Middleware
  * Automatically logs all API requests to audit trail
  */
-const auditLogger = async (req, res, next) => {
+const auditLogger = (req, res, next) => {
   // Generate unique request ID
   req.requestId = crypto.randomUUID();
-  
+
   // Store start time for response time calculation
   req._startTime = Date.now();
-  
-  // Store original send function
-  const originalSend = res.send;
-  const originalJson = res.json;
-  const originalEnd = res.end;
-  
-  // Flag to track if response was sent
-  let responseSent = false;
-  
-  // Override send function
-  res.send = function(data) {
-    responseSent = true;
-    processAuditLog(req, res, data);
-    return originalSend.call(this, data);
-  };
-  
-  // Override json function
-  res.json = function(data) {
-    responseSent = true;
-    processAuditLog(req, res, data);
-    return originalJson.call(this, data);
-  };
-  
-  // Override end function
-  res.end = function(data) {
-    if (!responseSent) {
-      responseSent = true;
-      processAuditLog(req, res, data);
-    }
-    return originalEnd.call(this, data);
-  };
-  
+
+  res.on('finish', () => {
+    processAuditLog(req, res);
+  });
+
   next();
 };
 
 /**
  * Process audit log event (internal function)
  */
-const processAuditLog = async (req, res, data) => {
+const processAuditLog = async (req, res) => {
   try {
     // Only log API requests
     if (!req.path.startsWith('/api/')) {
       return;
     }
-    
+
     // Skip health check endpoints
     if (req.path === '/health' || req.path === '/api/health') {
       return;
     }
-    
+
     // Skip OPTIONS requests (CORS preflight)
     if (req.method === 'OPTIONS') {
       return;
     }
-    
+
     // Calculate response time
     const responseTime = Date.now() - req._startTime;
-    
-    // Sanitize request body
-    const sanitizedBody = sanitizeData(req.body);
-    
-    // Sanitize response data
-    const sanitizedResponse = sanitizeData(data);
-    
+
     // Determine action from request
     const action = getActionFromRequest(req);
-    
+
     // Determine resource type
     const resourceType = getResourceType(req);
-    
+
     // Determine status
-    const status = res.statusCode < 400 ? 'success' : 
+    const status = res.statusCode < 400 ? 'success' :
                    res.statusCode < 500 ? 'failure' : 'error';
-    
-    // Create audit log entry
+
+    // Create audit log entry (metadata only — no request/response bodies)
     const auditData = {
       timestamp: new Date(),
       userId: req.user?._id || req.userId,
@@ -100,9 +67,6 @@ const processAuditLog = async (req, res, data) => {
       details: {
         method: req.method,
         path: req.path,
-        query: sanitizeQuery(req.query),
-        body: sanitizedBody,
-        response: sanitizedResponse,
         statusCode: res.statusCode,
         responseTime,
         headers: sanitizeHeaders(req.headers)
@@ -110,8 +74,8 @@ const processAuditLog = async (req, res, data) => {
       status,
       sessionId: req.session?.id || req.headers['x-session-id'],
       metadata: {
-        requestSize: JSON.stringify(req.body).length,
-        responseSize: JSON.stringify(data).length,
+        requestSize: Number(req.headers['content-length'] || 0),
+        responseSize: Number(res.getHeader('content-length') || 0),
         route: req.route?.path,
         apiVersion: req.headers['x-api-version'] || 'v1'
       }

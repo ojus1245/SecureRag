@@ -3,6 +3,7 @@ Pinecone Vector Store integration for SecureRAG.
 Handles chunking, persistent cloud vector storage, and RBAC metadata pre-filtering.
 """
 
+import asyncio
 import os
 import re
 import base64
@@ -14,6 +15,7 @@ import numpy as np
 from app.env import is_production
 
 logger = logging.getLogger(__name__)
+INDEX_VERSION = "2"
 
 
 class PineconeVectorStore:
@@ -131,50 +133,88 @@ class PineconeVectorStore:
                 return ""
         return text
 
+    def _split_oversized_text(self, text: str, chunk_size: int = 800, overlap: int = 100) -> List[str]:
+        """Hard-split a single oversized paragraph into <= chunk_size pieces with overlap."""
+        words = text.split()
+        pieces: List[str] = []
+        current_words: List[str] = []
+        curr_len = 0
+
+        for w in words:
+            # Handle a giant unbroken token (e.g. base64/URL/no spaces)
+            if len(w) > chunk_size:
+                if current_words:
+                    pieces.append(" ".join(current_words))
+                    current_words = []
+                    curr_len = 0
+                step = max(1, chunk_size - overlap)
+                for start in range(0, len(w), step):
+                    pieces.append(w[start : start + chunk_size])
+                continue
+
+            added = len(w) + (1 if current_words else 0)
+            if curr_len + added > chunk_size and current_words:
+                piece = " ".join(current_words)
+                pieces.append(piece)
+                # Build word overlap up to `overlap` chars
+                overlap_words: List[str] = []
+                overlap_len = 0
+                for ow in reversed(current_words):
+                    next_len = overlap_len + len(ow) + (1 if overlap_words else 0)
+                    if next_len > overlap:
+                        break
+                    overlap_words.insert(0, ow)
+                    overlap_len = next_len
+                current_words = overlap_words + [w]
+                curr_len = sum(len(x) for x in current_words) + max(0, len(current_words) - 1)
+            else:
+                current_words.append(w)
+                curr_len += added
+
+        if current_words:
+            pieces.append(" ".join(current_words))
+        return pieces
+
     def chunk_document(self, content: str, chunk_size: int = 800, overlap: int = 100) -> List[str]:
         """
-        Split document text into clean, semantically coherent paragraph chunks.
-        Supports 500+ page documents efficiently.
+        Split document text into clean, semantically coherent chunks <= chunk_size.
+        Oversized paragraphs without blank lines are hard-split with overlap.
         """
         if not content:
             return []
 
         raw_paragraphs = [p.strip() for p in re.split(r'\n\s*\n', content) if p.strip()]
-        chunks = []
-        current_chunk = []
+        normalized_units: List[str] = []
+        for para in raw_paragraphs:
+            if len(para) > chunk_size:
+                normalized_units.extend(self._split_oversized_text(para, chunk_size=chunk_size, overlap=overlap))
+            else:
+                normalized_units.append(para)
+
+        chunks: List[str] = []
+        current_chunk: List[str] = []
         current_len = 0
 
-        for para in raw_paragraphs:
-            para_len = len(para)
-            if current_len + para_len > chunk_size and current_chunk:
+        for unit in normalized_units:
+            unit_len = len(unit)
+            sep = 2 if current_chunk else 0
+            if current_len + sep + unit_len > chunk_size and current_chunk:
                 chunks.append("\n\n".join(current_chunk))
-                if len(current_chunk) > 1 and len(current_chunk[-1]) <= overlap:
-                    current_chunk = [current_chunk[-1], para]
-                    current_len = len(current_chunk[0]) + para_len
+                if len(current_chunk[-1]) <= overlap and len(current_chunk[-1]) + 2 + unit_len <= chunk_size:
+                    current_chunk = [current_chunk[-1], unit]
+                    current_len = len(current_chunk[0]) + 2 + unit_len
                 else:
-                    current_chunk = [para]
-                    current_len = para_len
+                    current_chunk = [unit]
+                    current_len = unit_len
             else:
-                current_chunk.append(para)
-                current_len += para_len
+                current_chunk.append(unit)
+                current_len += sep + unit_len
 
         if current_chunk:
             chunks.append("\n\n".join(current_chunk))
 
         if not chunks and content.strip():
-            words = content.split()
-            current_words = []
-            curr_len = 0
-            for w in words:
-                curr_len += len(w) + 1
-                if curr_len > chunk_size and current_words:
-                    chunks.append(" ".join(current_words))
-                    current_words = current_words[-20:] + [w]
-                    curr_len = sum(len(x) + 1 for x in current_words)
-                else:
-                    current_words.append(w)
-            if current_words:
-                chunks.append(" ".join(current_words))
+            chunks = self._split_oversized_text(content.strip(), chunk_size=chunk_size, overlap=overlap)
 
         return chunks
 
@@ -183,7 +223,7 @@ class PineconeVectorStore:
         """Fingerprint of everything embedded or stored as metadata for a document."""
         tags = metadata.get("tags") or []
         tags_str = ",".join(str(t) for t in tags) if isinstance(tags, list) else str(tags)
-        parts = [content or ""]
+        parts = [f"v:{INDEX_VERSION}", content or ""]
         parts += [str(metadata.get(k) or "") for k in ("title", "department", "classification")]
         parts.append(tags_str)
         return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
@@ -258,7 +298,7 @@ class PineconeVectorStore:
 
         # Only drop the old chunks once the new embeddings are ready
         # (best effort: a failed cleanup must not block indexing)
-        self.delete_document(document_id)
+        await asyncio.to_thread(self.delete_document, document_id)
 
         # Chunk 0 carries the hash, so write it last: an interrupted upsert gets retried
         vectors = vectors[1:] + vectors[:1]
@@ -266,7 +306,11 @@ class PineconeVectorStore:
         # Upsert in batches of 100
         batch_size = 100
         for start in range(0, len(vectors), batch_size):
-            self.index.upsert(vectors=vectors[start : start + batch_size], namespace=self.namespace)
+            await asyncio.to_thread(
+                self.index.upsert,
+                vectors=vectors[start : start + batch_size],
+                namespace=self.namespace,
+            )
 
         self._indexed[document_id] = doc_hash
         logger.info(f"✅ Added {len(chunks)} chunks to Pinecone for doc: {document_id} ('{title}')")
@@ -328,7 +372,8 @@ class PineconeVectorStore:
         elif len(filter_clauses) > 1:
             where_filter = {"$and": filter_clauses}
 
-        results = self.index.query(
+        results = await asyncio.to_thread(
+            self.index.query,
             vector=encrypted_query_vec,
             top_k=n_results,
             filter=where_filter,

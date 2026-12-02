@@ -36,13 +36,7 @@ class DocumentService {
       // Encrypt content
       const encryptedContent = await this.encryptContent(content);
 
-      // Get embeddings from AI service
-      const embedding = await this.getEmbedding(content);
-
-      // Encrypt embedding
-      const encryptedEmbedding = await this.encryptEmbedding(embedding);
-
-      // Generate vector ID
+      // Generate vector ID (chunk embeddings are generated asynchronously during background indexing)
       const vectorId = crypto.randomUUID();
 
       return {
@@ -51,8 +45,8 @@ class DocumentService {
         contentHash,
         encryptedContent: encryptedContent.ciphertext,
         encryptionKeyId: encryptedContent.keyId,
-        encryptedEmbedding: encryptedEmbedding.ciphertext,
-        embeddingKeyId: encryptedEmbedding.keyId,
+        encryptedEmbedding: 'deferred',
+        embeddingKeyId: 'deferred',
         vectorId,
         embeddingModel: 'sentence-transformers/all-MiniLM-L6-v2',
         fileType: fileType || 'txt',
@@ -65,7 +59,7 @@ class DocumentService {
           ...metadata,
           processedAt: new Date().toISOString(),
           encryptionVersion: '1.0',
-          embeddingDimensions: embedding.length
+          embeddingDimensions: config.aiService.embeddingDimensions || 384
         }
       };
     } catch (error) {

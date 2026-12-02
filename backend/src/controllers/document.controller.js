@@ -199,10 +199,11 @@ class DocumentController {
         metadata: metadata || {}
       });
 
-      // Create document record
+      // Create document record (indexed asynchronously in background)
       const document = new Document({
         ...processedDocument,
         owner: req.user._id,
+        indexStatus: 'pending',
         metadata: {
           ...processedDocument.metadata,
           uploadedBy: req.user._id,
@@ -213,12 +214,30 @@ class DocumentController {
 
       await document.save();
 
-      // Add to RAG system for retrieval
-      try {
-        await ragService.addDocument(document);
-      } catch (ragError) {
-        logger.error('Failed to add document to RAG:', ragError);
-      }
+      // Index in background without blocking the upload response
+      setImmediate(async () => {
+        const maxAttempts = 2;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          try {
+            await ragService.addDocument(document);
+            await Document.updateOne(
+              { _id: document._id },
+              { $set: { indexStatus: 'indexed', indexError: null, indexedAt: new Date() } }
+            ).catch(() => {});
+            return;
+          } catch (ragError) {
+            if (attempt === maxAttempts) {
+              logger.error('Failed to add document to RAG:', ragError);
+              await Document.updateOne(
+                { _id: document._id },
+                { $set: { indexStatus: 'failed', indexError: ragError.message || 'Indexing failed' } }
+              ).catch(() => {});
+            } else {
+              await new Promise((r) => setTimeout(r, process.env.NODE_ENV === 'test' ? 20 : 1000));
+            }
+          }
+        }
+      });
 
       // Audit log
       try {
@@ -250,6 +269,7 @@ class DocumentController {
           classification: document.classification,
           department: document.department,
           version: document.version,
+          indexStatus: document.indexStatus,
           createdAt: document.createdAt,
           fileType: document.fileType,
           tags: document.tags

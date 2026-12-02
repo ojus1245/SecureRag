@@ -13,10 +13,12 @@ services:
     plan: free
     region: oregon
     autoDeployTrigger: checksPass
-    buildCommand: "pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir -r requirement.txt"
+    buildCommand: "pip install --no-cache-dir -r requirement.txt && python -c \"from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2', cache_dir='./.fastembed_cache', threads=1)\""
     startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1"
     healthCheckPath: /health
     envVars:
+      - key: FASTEMBED_CACHE_PATH
+        value: ./.fastembed_cache
       - key: PYTHON_VERSION
         value: 3.12.1
       - key: PORT

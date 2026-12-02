@@ -164,24 +164,6 @@ const authenticate = async (req, res, next) => {
       authenticatedAt: new Date().toISOString()
     };
 
-    // Log authentication event (only for sensitive operations)
-    if (req.method !== 'GET') {
-      await AuditLog.createLog({
-        userId: user._id,
-        username: user.username,
-        action: 'AUTHENTICATE',
-        resourceType: 'system',
-        details: {
-          method: req.method,
-          path: req.path,
-          ipAddress: req.ip
-        },
-        status: 'success',
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent')
-      });
-    }
-
     logger.debug(`Authenticated user: ${user.username} (${user.role.name})`);
     next();
   } catch (error) {

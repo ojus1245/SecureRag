@@ -231,3 +231,7 @@ body.json
 .env
 .env.*
 !.env.example
+
+# Fastembed ONNX model cache
+.fastembed_cache/
+ai-service/.fastembed_cache/

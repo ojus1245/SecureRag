@@ -30,34 +30,29 @@ class EmbeddingModel:
             return
         
         try:
-            from sentence_transformers import SentenceTransformer
-            self.model = SentenceTransformer(self.config.model_name)
-            self.config.dimensions = self.model.get_sentence_embedding_dimension()
+            from fastembed import TextEmbedding
+            self.model = TextEmbedding(model_name=self.config.model_name, threads=1)
             self._loaded = True
         except Exception as e:
             raise RuntimeError(f"Failed to load embedding model: {str(e)}")
-    
+
     def encode(self, text: str) -> List[float]:
         """Encode text to embedding"""
         if not self._loaded:
             self.load()
-        
-        embedding = self.model.encode(
-            text,
-            normalize_embeddings=self.config.normalize
-        )
-        return embedding.tolist()
-    
+
+        vec = next(iter(self.model.embed([text], batch_size=1)))
+        return vec.tolist() if hasattr(vec, "tolist") else list(vec)
+
     def encode_batch(self, texts: List[str]) -> List[List[float]]:
         """Encode batch of texts to embeddings"""
         if not self._loaded:
             self.load()
-        
-        embeddings = self.model.encode(
-            texts,
-            normalize_embeddings=self.config.normalize,
-            batch_size=self.config.batch_size
-        )
+
+        return [
+            v.tolist() if hasattr(v, "tolist") else list(v)
+            for v in self.model.embed(texts, batch_size=min(self.config.batch_size, 8))
+        ]
         return embeddings.tolist()
     
     def get_model_info(self) -> Dict[str, Any]:

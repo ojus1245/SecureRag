@@ -34,7 +34,6 @@ jobs:
           python-version: "3.12.1"
           cache: pip
           cache-dependency-path: ai-service/requirement.txt
-      - run: pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
       - run: pip install --no-cache-dir -r requirements-dev.txt
       - run: pytest
 

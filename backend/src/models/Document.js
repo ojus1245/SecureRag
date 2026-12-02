@@ -83,6 +83,20 @@ const documentSchema = new mongoose.Schema(
       enum: ['draft', 'published', 'archived', 'deleted'],
       default: 'published'
     },
+    indexStatus: {
+      type: String,
+      enum: ['pending', 'indexed', 'failed'],
+      default: 'pending',
+      index: true
+    },
+    indexError: {
+      type: String,
+      default: null
+    },
+    indexedAt: {
+      type: Date,
+      default: null
+    },
     safetyScore: {
       type: Number,
       default: 0

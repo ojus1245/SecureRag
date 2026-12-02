@@ -4,8 +4,7 @@ const auditLogSchema = new mongoose.Schema(
   {
     timestamp: {
       type: Date,
-      default: Date.now,
-      index: true
+      default: Date.now
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -66,6 +65,9 @@ auditLogSchema.statics.createLog = async function(data) {
     return null;
   }
 };
+
+const retentionDays = Math.max(1, parseInt(process.env.AUDIT_RETENTION_DAYS || '365', 10) || 365);
+auditLogSchema.index({ timestamp: 1 }, { expireAfterSeconds: retentionDays * 86400 });
 
 const AuditLog = mongoose.model('AuditLog', auditLogSchema);
 

@@ -6,8 +6,7 @@ pydantic==2.14.2
 pydantic-settings==2.16.2
 
 # ML and Embeddings
-sentence-transformers==6.2.0
-transformers==5.22.1
+fastembed==0.9.1
 numpy==2.5.4
 
 # Encryption and Security
