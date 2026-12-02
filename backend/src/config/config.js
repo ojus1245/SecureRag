@@ -1,5 +1,31 @@
 require('dotenv').config();
 
+const crypto = require('crypto');
+
+const isProd = process.env.NODE_ENV === 'production';
+
+/** Boolean env flag with a default (so production can default to "on"). */
+const envFlag = (name, defaultValue) =>
+  process.env[name] === undefined ? defaultValue : process.env[name] === 'true';
+
+/**
+ * JWT secret. Production refuses to start with a missing or placeholder secret;
+ * elsewhere a random per-process secret is used (tokens die on restart) rather than
+ * a publicly known default.
+ */
+const resolveJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (isProd) {
+    if (!secret || secret.length < 32 || /change[-_ ]?this|change-in-production|your-super-secret/i.test(secret)) {
+      throw new Error('JWT_SECRET must be set to a strong random value (32+ characters) in production');
+    }
+    return secret;
+  }
+  if (secret) return secret;
+  console.warn('JWT_SECRET is not set: using a random secret for this process only');
+  return crypto.randomBytes(48).toString('hex');
+};
+
 const config = {
   // Environment
   env: process.env.NODE_ENV || 'development',
@@ -26,7 +52,7 @@ const config = {
 
   // JWT Configuration
   jwt: {
-    secret: process.env.JWT_SECRET || 'your-super-secret-jwt-key-change-in-production',
+    secret: resolveJwtSecret(),
     expiresIn: process.env.JWT_EXPIRES_IN || '24h',
     refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '7d',
     issuer: process.env.JWT_ISSUER || 'secure-rag',
@@ -69,15 +95,25 @@ const config = {
   // Rate Limiting
   rateLimit: {
     windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000, // 15 minutes
-    max: parseInt(process.env.RATE_LIMIT_MAX) || 100,
+    max: parseInt(process.env.RATE_LIMIT_MAX) || (isProd ? 600 : 100),
     standardHeaders: true,
     legacyHeaders: false
   },
 
   // CORS Configuration
   cors: {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
-    credentials: true,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000')
+        .split(',')
+        .map(o => o.trim())
+        .filter(Boolean);
+      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: false,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',
@@ -192,8 +228,8 @@ const config = {
   // Feature Flags
   features: {
     enableMFA: process.env.ENABLE_MFA === 'true',
-    enableRateLimiting: process.env.ENABLE_RATE_LIMITING === 'true',
-    enableAuditLogging: process.env.ENABLE_AUDIT_LOGGING === 'true',
+    enableRateLimiting: envFlag('ENABLE_RATE_LIMITING', isProd),
+    enableAuditLogging: envFlag('ENABLE_AUDIT_LOGGING', isProd),
     enableCaching: process.env.ENABLE_CACHING === 'true',
     enableStreaming: process.env.ENABLE_STREAMING === 'true'
   }

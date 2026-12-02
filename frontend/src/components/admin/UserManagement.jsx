@@ -163,11 +163,15 @@ const UserManagement = () => {
                 await userService.updateUser(editId, formData);
                 setSuccess('User updated successfully');
             } else {
+                const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*';
+                const bytes = new Uint8Array(16);
+                window.crypto.getRandomValues(bytes);
+                const tempPassword = Array.from(bytes, (b) => chars[b % chars.length]).join('') + 'A1!';
                 await userService.createUser({
                     ...formData,
-                    password: 'Temp@123456'
+                    password: tempPassword
                 });
-                setSuccess('User created successfully');
+                setSuccess(`User created. Temporary password (copy now): ${tempPassword}`);
             }
 
             setDialogOpen(false);

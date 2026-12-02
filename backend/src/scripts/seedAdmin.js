@@ -4,6 +4,12 @@ const Role = require('../models/Role');
 const User = require('../models/User');
 
 async function seedAdmin() {
+  const adminPassword = process.env.ADMIN_PASSWORD || '';
+  if (adminPassword.length < 12) {
+    console.error('Set ADMIN_PASSWORD (at least 12 characters) in the environment first.');
+    process.exit(1);
+  }
+
   try {
     await mongoose.connect(config.mongodb.uri, config.mongodb.options);
     console.log('Connected to MongoDB.');
@@ -18,8 +24,8 @@ async function seedAdmin() {
     if (!admin) {
       admin = new User({
         username: 'admin',
-        email: 'admin@securerag.com',
-        password: 'Admin@123456',
+        email: (process.env.ADMIN_EMAIL || 'admin@securerag.com').trim().toLowerCase(),
+        password: adminPassword,
         fullName: 'System Administrator',
         department: 'Security & Compliance',
         securityClearance: 'restricted',
@@ -27,7 +33,7 @@ async function seedAdmin() {
         isActive: true
       });
       await admin.save();
-      console.log('✅ Default admin user created: admin / Admin@123456');
+      console.log('✅ Admin user created: admin');
     } else {
       console.log('Admin user already exists.');
     }

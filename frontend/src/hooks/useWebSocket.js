@@ -1,7 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { logger } from '../utils/logger';
+import { authService } from '../services/authService';
+import { eventBus } from '../utils/eventBus';
+import { useWebSocketContext } from '../context/WebSocketContext';
 
-export const useWebSocket = (url) => {
+export const useWebSocketConnection = (url) => {
   const [connectionStatus, setConnectionStatus] = useState('disconnected');
   const [lastMessage, setLastMessage] = useState(null);
   const wsRef = useRef(null);
@@ -10,10 +13,27 @@ export const useWebSocket = (url) => {
   const maxReconnectAttempts = 5;
   const subscribersRef = useRef(new Map());
 
+  const disconnect = useCallback(() => {
+    if (reconnectTimeoutRef.current) {
+      clearTimeout(reconnectTimeoutRef.current);
+      reconnectTimeoutRef.current = null;
+    }
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    setConnectionStatus('disconnected');
+  }, []);
+
   const connect = useCallback(() => {
     if (!url) return;
+    const token = authService.getToken();
+    if (!token) {
+      setConnectionStatus('disconnected');
+      return;
+    }
 
-    // If already connected or connecting, don't create a new one
     if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
       return;
     }
@@ -28,11 +48,16 @@ export const useWebSocket = (url) => {
         setConnectionStatus('connected');
         reconnectAttemptsRef.current = 0;
 
-        // Re-subscribe any channels that were registered
+        try {
+          ws.send(JSON.stringify({ type: 'auth', token: authService.getToken() }));
+        } catch {
+          // ignore
+        }
+
         for (const channel of subscribersRef.current.keys()) {
           try {
             ws.send(JSON.stringify({ type: 'subscribe', channel }));
-          } catch (e) {
+          } catch {
             // ignore
           }
         }
@@ -43,12 +68,10 @@ export const useWebSocket = (url) => {
           const data = JSON.parse(event.data);
           setLastMessage(data);
 
-          // Dispatch to subscribers if channel is specified
           if (data.channel && subscribersRef.current.has(data.channel)) {
             const cbs = subscribersRef.current.get(data.channel);
             cbs.forEach(cb => cb(data));
           } else {
-            // Also notify any general subscribers
             for (const [channel, cbs] of subscribersRef.current.entries()) {
               if (data.conversationId && channel.includes(data.conversationId)) {
                 cbs.forEach(cb => cb(data));
@@ -60,11 +83,14 @@ export const useWebSocket = (url) => {
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         logger.info('WebSocket disconnected');
+        wsRef.current = null;
         setConnectionStatus('disconnected');
 
-        // Auto-reconnect with backoff
+        if (event && event.code === 4401) return;
+        if (!authService.getToken()) return;
+
         if (reconnectAttemptsRef.current < maxReconnectAttempts) {
           const delay = Math.min(1000 * Math.pow(2, reconnectAttemptsRef.current), 30000);
           reconnectTimeoutRef.current = setTimeout(() => {
@@ -87,15 +113,34 @@ export const useWebSocket = (url) => {
   useEffect(() => {
     connect();
 
+    const unsubLogin = eventBus.on('auth:login', () => {
+      reconnectAttemptsRef.current = 0;
+      disconnect();
+      connect();
+    });
+    const unsubToken = eventBus.on('auth:token', () => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        try {
+          wsRef.current.send(JSON.stringify({ type: 'auth', token: authService.getToken() }));
+        } catch {
+          // ignore
+        }
+      } else {
+        reconnectAttemptsRef.current = 0;
+        connect();
+      }
+    });
+    const unsubLogout = eventBus.on('auth:logout', () => {
+      disconnect();
+    });
+
     return () => {
-      if (reconnectTimeoutRef.current) {
-        clearTimeout(reconnectTimeoutRef.current);
-      }
-      if (wsRef.current) {
-        wsRef.current.close();
-      }
+      unsubLogin();
+      unsubToken();
+      unsubLogout();
+      disconnect();
     };
-  }, [connect]);
+  }, [connect, disconnect]);
 
   const sendMessage = useCallback((message) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -116,7 +161,7 @@ export const useWebSocket = (url) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       try {
         wsRef.current.send(JSON.stringify({ type: 'subscribe', channel }));
-      } catch (e) {
+      } catch {
         // ignore
       }
     }
@@ -130,22 +175,13 @@ export const useWebSocket = (url) => {
           if (wsRef.current?.readyState === WebSocket.OPEN) {
             try {
               wsRef.current.send(JSON.stringify({ type: 'unsubscribe', channel }));
-            } catch (e) {
+            } catch {
               // ignore
             }
           }
         }
       }
     };
-  }, []);
-
-  const disconnect = useCallback(() => {
-    if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
-    }
-    if (wsRef.current) {
-      wsRef.current.close();
-    }
   }, []);
 
   return {
@@ -156,6 +192,13 @@ export const useWebSocket = (url) => {
     connect,
     disconnect
   };
+};
+
+export const useWebSocket = (url) => {
+  const shared = useWebSocketContext();
+  if (shared) return shared;
+  // eslint-disable-next-line react-hooks/rules-of-hooks
+  return useWebSocketConnection(url);
 };
 
 export default useWebSocket;

@@ -104,9 +104,6 @@ if (config.features.enableAuditLogging) {
   app.use(auditLogger);
 }
 
-// Static files (if any)
-app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
-
 /**
  * API Routes
  */

@@ -16,13 +16,8 @@ import {
   Step,
   StepLabel,
   Grid,
-  FormControl,
   FormControlLabel,
   Checkbox,
-  InputLabel,
-  Select,
-  MenuItem,
-  FormHelperText,
   LinearProgress,
   Chip
 } from '@mui/material';
@@ -32,9 +27,7 @@ import {
   Person as PersonIcon,
   Email as EmailIcon,
   Lock as LockIcon,
-  Security as SecurityIcon,
   Shield as ShieldIcon,
-  Business as BusinessIcon,
   CheckCircle as CheckCircleIcon,
   ArrowBack as ArrowBackIcon,
   ArrowForward as ArrowForwardIcon
@@ -67,8 +60,6 @@ const Register = () => {
 
   const steps = ['Account Details', 'Personal Information', 'Security', 'Review'];
 
-  const departments = ['IT', 'HR', 'Finance', 'Marketing', 'Sales', 'Operations', 'Legal', 'R&D'];
-
   const handleChange = (field) => (e) => {
     setFormData(prev => ({
       ...prev,
@@ -88,12 +79,9 @@ const Register = () => {
           formData.password === formData.confirmPassword
         );
       case 1:
-        return (
-          formData.fullName.length >= 2 &&
-          formData.department.length > 0
-        );
+        return formData.fullName.length >= 2;
       case 2:
-        return formData.securityClearance.length > 0;
+        return true;
       case 3:
         return formData.agreeToTerms;
       default:
@@ -119,9 +107,7 @@ const Register = () => {
         username: formData.username,
         email: formData.email,
         password: formData.password,
-        fullName: formData.fullName,
-        department: formData.department,
-        securityClearance: formData.securityClearance
+        fullName: formData.fullName
       });
 
       setSuccess('Registration successful! Redirecting to login...');
@@ -132,8 +118,7 @@ const Register = () => {
         resourceType: 'user',
         details: {
           username: formData.username,
-          email: formData.email,
-          department: formData.department
+          email: formData.email
         },
         status: 'success'
       });
@@ -366,27 +351,6 @@ const Register = () => {
               />
             </Grid>
 
-            <Grid item xs={12}>
-              <FormControl fullWidth size="small" required>
-                <InputLabel>Department</InputLabel>
-                <Select
-                  value={formData.department}
-                  onChange={handleChange('department')}
-                  label="Department"
-                  startAdornment={
-                    <InputAdornment position="start">
-                      <BusinessIcon fontSize="small" />
-                    </InputAdornment>
-                  }
-                >
-                  {departments.map((dept) => (
-                    <MenuItem key={dept} value={dept}>
-                      {dept}
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
           </Grid>
         )}
 
@@ -394,27 +358,10 @@ const Register = () => {
         {activeStep === 2 && (
           <Grid container spacing={2}>
             <Grid item xs={12}>
-              <FormControl fullWidth size="small" required>
-                <InputLabel>Security Clearance</InputLabel>
-                <Select
-                  value={formData.securityClearance}
-                  onChange={handleChange('securityClearance')}
-                  label="Security Clearance"
-                  startAdornment={
-                    <InputAdornment position="start">
-                      <SecurityIcon fontSize="small" />
-                    </InputAdornment>
-                  }
-                >
-                  <MenuItem value="public">Public</MenuItem>
-                  <MenuItem value="internal">Internal</MenuItem>
-                  <MenuItem value="confidential">Confidential</MenuItem>
-                  <MenuItem value="restricted">Restricted</MenuItem>
-                </Select>
-                <FormHelperText>
-                  Your clearance level determines document access
-                </FormHelperText>
-              </FormControl>
+              <Typography variant="body2" color="text.secondary">
+                New accounts start with Public clearance and no department.
+                An administrator assigns your department and clearance level after you register.
+              </Typography>
             </Grid>
           </Grid>
         )}
@@ -447,14 +394,14 @@ const Register = () => {
                 </Grid>
                 <Grid item xs={4}>
                   <Typography variant="caption" color="text.secondary">Department</Typography>
-                  <Typography variant="body2">{formData.department}</Typography>
+                  <Typography variant="body2">Unassigned</Typography>
                 </Grid>
                 <Grid item xs={4}>
                   <Typography variant="caption" color="text.secondary">Clearance</Typography>
                   <Chip
-                    label={formData.securityClearance}
+                    label="public"
                     size="small"
-                    color={formData.securityClearance === 'restricted' ? 'error' : 'primary'}
+                    color="primary"
                   />
                 </Grid>
               </Grid>

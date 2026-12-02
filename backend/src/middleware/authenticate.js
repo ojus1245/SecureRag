@@ -65,7 +65,7 @@ const authenticate = async (req, res, next) => {
     }
 
     // Check token type
-    if (decoded.type && decoded.type !== 'access') {
+    if (decoded.type !== 'access') {
       return res.status(401).json({
         success: false,
         message: 'Invalid token type.',
@@ -123,7 +123,7 @@ const authenticate = async (req, res, next) => {
     }
 
     // Check token version (for token revocation)
-    if (decoded.tokenVersion !== undefined && user.tokenVersion && decoded.tokenVersion !== user.tokenVersion) {
+    if ((decoded.tokenVersion || 0) !== (user.tokenVersion || 0)) {
       return res.status(401).json({
         success: false,
         message: 'Token has been revoked. Please login again.',

@@ -23,6 +23,7 @@ import { lightTheme, darkTheme } from './themes';
 import { useTheme } from './hooks/useTheme';
 import { useAuth } from './hooks/useAuth';
 import { useWebSocket } from './hooks/useWebSocket';
+import { WebSocketProvider } from './context/WebSocketContext';
 import { logger } from './utils/logger';
 import { eventBus } from './utils/eventBus';
 
@@ -418,9 +419,11 @@ const AppContent = () => {
 const App = () => {
   return (
     <Provider store={store}>
-      <Router>
-        <AppContent />
-      </Router>
+      <WebSocketProvider>
+        <Router>
+          <AppContent />
+        </Router>
+      </WebSocketProvider>
     </Provider>
   );
 };
