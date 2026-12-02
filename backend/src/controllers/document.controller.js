@@ -160,9 +160,10 @@ class DocumentController {
         });
       }
 
-      // Check for duplicate document (by title or content hash)
+      // Check for duplicate active document (by title or content hash), ignoring soft-deleted ones
       const contentHash = documentService.generateContentHash(content);
       const existingDoc = await Document.findOne({
+        status: { $ne: 'deleted' },
         $or: [
           { contentHash },
           { title: { $regex: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') } }

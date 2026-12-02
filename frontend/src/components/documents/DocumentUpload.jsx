@@ -57,15 +57,14 @@ const DocumentUpload = ({ onUploadComplete, onCancel }) => {
             return;
         }
 
+        setError(null);
         setFiles(acceptedFiles);
 
         if (acceptedFiles.length > 0) {
             const file = acceptedFiles[0];
 
-            if (!title) {
-                const fileName = file.name.replace(/\.[^/.]+$/, '');
-                setTitle(fileName.replace(/[-_]/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
-            }
+            const fileName = file.name.replace(/\.[^/.]+$/, '');
+            setTitle(fileName.replace(/[-_]/g, ' ').replace(/\b\w/g, l => l.toUpperCase()));
 
             const extension = file.name.split('.').pop().toLowerCase();
             if (FILE_TYPES.includes(extension)) {
@@ -88,7 +87,7 @@ const DocumentUpload = ({ onUploadComplete, onCancel }) => {
                 setContent('');
             }
         }
-    }, [title]);
+    }, []);
 
     const { getRootProps, getInputProps, isDragActive } = useDropzone({
         onDrop,
@@ -100,7 +99,7 @@ const DocumentUpload = ({ onUploadComplete, onCancel }) => {
     const steps = ['Upload File', 'Document Details', 'Security Settings', 'Review'];
 
     const handleNext = () => { setActiveStep(prev => prev + 1); };
-    const handleBack = () => setActiveStep(prev => prev - 1);
+    const handleBack = () => { setError(null); setActiveStep(prev => prev - 1); };
 
     const handleAddTag = () => {
         const trimmed = tagInput.trim().toLowerCase();
@@ -251,6 +250,8 @@ const DocumentUpload = ({ onUploadComplete, onCancel }) => {
     const handleRemoveFile = () => {
         setFiles([]);
         setContent('');
+        setTitle('');
+        setError(null);
         if (fileInputRef.current) fileInputRef.current.value = '';
     };
 

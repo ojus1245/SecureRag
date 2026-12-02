@@ -434,4 +434,33 @@ describe('phase 1 hardening', () => {
       .send({ query: 'Here is my password=SuperSecret123' });
     expect(res.status).toBe(400);
   });
+
+  test('soft-deleted documents do not block re-uploading with the same title or content', async () => {
+    const content = 'Unique handbook policy text for soft delete reupload test.';
+    const title = 'Soft Deleted Handbook';
+
+    const first = await request(app)
+      .post('/api/documents')
+      .set('Authorization', `Bearer ${tokenFor(users.analyst)}`)
+      .field('title', title)
+      .field('department', 'Operations')
+      .field('classification', 'internal')
+      .attach('file', Buffer.from(content), 'handbook.txt');
+    expect(first.status).toBe(201);
+
+    const docId = first.body.data.id;
+    const del = await request(app)
+      .delete(`/api/documents/${docId}?soft=true`)
+      .set('Authorization', `Bearer ${tokenFor(users.admin)}`);
+    expect(del.status).toBe(200);
+
+    const second = await request(app)
+      .post('/api/documents')
+      .set('Authorization', `Bearer ${tokenFor(users.analyst)}`)
+      .field('title', title)
+      .field('department', 'Operations')
+      .field('classification', 'internal')
+      .attach('file', Buffer.from(content), 'handbook.txt');
+    expect(second.status).toBe(201);
+  });
 });
